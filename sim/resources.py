@@ -1,5 +1,7 @@
 from sim import settings
 from dataclasses import dataclass, field
+from enum import Enum
+
 
 @dataclass
 
@@ -49,9 +51,70 @@ class Storage:
         taken = min(self.items.get(item), amount)
         self.items[item] = self.count(item) - taken
         return taken
+
+
+class PlotState(Enum):
+    EMPTY = "empty"
+    PLANTED = "planted"
+    READY = "ready"
+
+@dataclass
+class GardenPlot:
+    number: int
+    state: PlotState = PlotState.EMPTY
+    growth: int = 0
+
+    def update(self, seconds: int) -> None: 
+        if (self.state == PlotState.PLANTED):
+            self.growth += seconds
+        if (self.growth >= settings.GARDEN_GROW_SECONDS):
+            self.state = PlotState.READY
     
+    def plant(self) -> bool: 
+        if (self.state == PlotState.EMPTY):
+            self.growth = 0
+            self.state = PlotState.PLANTED
+            return True
+        else: 
+            return False
+
+    def harvest(self) -> int:
+        if (self.state == PlotState.READY):
+            self.growth = 0
+            self.state = PlotState.EMPTY
+            return settings.GARDEN_HARVEST_VEGETABLES
+        else:
+            return 0
+
+@dataclass
+class Hearth:
+    wood: int = settings.HEARTH_START_WOOD
+    burning: bool = True
+    burn: int = 0            # sim seconds spent on the current log
+
+    def update(self, seconds: int) -> None: 
+        if self.burning:
+            self.burn += seconds
+            while (self.burn >= settings.HEARTH_SECONDS_PER_WOOD and self.wood > 0):
+                self.wood -= 1
+                self.burn -= settings.HEARTH_SECONDS_PER_WOOD
+            if (self.wood == 0):
+                self.burning = False
+                self.burn = 0
+
+    def add_wood(self, amount: int) -> None:
+        self.wood += amount
+    
+    def light(self) -> bool:
+        if (self.burning or self.wood < settings.HEARTH_MIN_WOOD_TO_LIGHT):
+            return False
+        self.burning = True
+        self.burn = 0
+        return True
 
 if __name__ == "__main__":
+    HOUR = 60 * 60
+
     # --- Bush: growth ---
     bush = Bush("north_bush", berries=0)
     for _ in range(600):          # 600 ticks x 30 s = 5 sim hours
@@ -89,8 +152,48 @@ if __name__ == "__main__":
     else:
         raise AssertionError("add('wod', 1) should have raised ValueError")
 
-    print("all resource tests passed")  
-                
+    # --- GardenPlot: planting ---
+    plots = [GardenPlot(i) for i in range(settings.GARDEN_PLOTS)]
+    print("garden:", len(plots), "plots")
+    assert len(plots) == 4
 
+    plot = plots[0]
+    assert plot.plant() is True
+    assert plot.plant() is False          # already planted
+    assert plot.state == PlotState.PLANTED
 
-    
+    # --- GardenPlot: growing ---
+    plot.update(23 * HOUR)
+    assert plot.state == PlotState.PLANTED
+    assert plot.harvest() == 0            # not ready yet
+    for _ in range(120):                  # last hour in 30 s ticks
+        plot.update(30)
+    print("after 24 h:", plot)
+    assert plot.state == PlotState.READY
+
+    # --- GardenPlot: harvesting ---
+    vegetables = plot.harvest()
+    print("harvested:", vegetables, "| plot now:", plot.state)
+    assert vegetables == 3
+    assert plot.state == PlotState.EMPTY
+    assert plot.growth == 0
+
+    # --- Hearth: burning out ---
+    hearth = Hearth()
+    assert hearth.burning and hearth.wood == 3
+    hearth.update(3 * HOUR)
+    print("after 3 h:", hearth)
+    assert hearth.wood == 0
+    assert hearth.burning is False
+
+    # --- Hearth: lighting needs at least 3 logs ---
+    assert hearth.light() is False        # 0 logs
+    hearth.add_wood(2)
+    assert hearth.light() is False        # 2 logs
+    hearth.add_wood(1)
+    assert hearth.light() is True         # 3 logs
+    assert hearth.burning
+    assert hearth.light() is False        # already burning
+    print("relit:", hearth)
+
+    print("all resource tests passed")

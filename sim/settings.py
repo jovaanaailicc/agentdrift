@@ -31,4 +31,18 @@ WALK_SECONDS_PER_TILE = 45
 BUSH_MAX_BERRIES = 12
 BUSH_SECONDS_PER_BERRY = 60 * 60   # 1 berry per sim hour, full after 12 h
 BUSH_START_BERRIES = 6
-STORAGE_ITEMS = ("berries", "seeds", "wood")
+
+STORAGE_ITEMS = ("berries", "vegetables", "seeds", "wood")   # replaces the old line
+STORAGE_START_SEEDS = 4
+
+GARDEN_PLOTS = 4
+GARDEN_GROW_SECONDS = 24 * 60 * 60
+GARDEN_HARVEST_VEGETABLES = 3
+GARDEN_HARVEST_SEEDS = 1
+
+HEARTH_START_WOOD = 3
+HEARTH_MIN_WOOD_TO_LIGHT = 3
+HEARTH_SECONDS_PER_WOOD = 60 * 60
+
+CHOP_SECONDS = 30 * 60      # used later by the chop action
+CHOP_WOOD = 1

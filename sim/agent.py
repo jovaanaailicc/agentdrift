@@ -1,6 +1,7 @@
 from dataclasses import dataclass, field
 from sim import settings
 from sim.resources import Storage
+from sim.action import Action
 
 def clamp(value: float) -> float:
     return max(settings.NEED_MIN, min(settings.NEED_MAX, value))
@@ -16,6 +17,9 @@ class Agent:
     social: float = settings.SOCIAL_START
     asleep: bool = False
     carrying: Storage = field(default_factory=lambda: Storage(capacity=settings.CARRY_MAX))
+    current: Action | None = None   # None = doing nothing
+    progress: int = 0               # seconds done so far
+    duration: int = 0               # seconds needed in total
 
     def update(self, seconds: int, fire_burning: bool = True) -> None: 
         if (self.asleep):
@@ -109,5 +113,8 @@ if __name__ == "__main__":
     assert leo.carrying.add("berries", 5) == 2
     assert leo.carrying.total() == 10
     assert ben.carrying.total() == 0  # every agent has its own hands
+    
+        # --- A new agent is doing nothing ---
+    assert ben.current is None and ben.progress == 0
 
     print("all agent tests passed")

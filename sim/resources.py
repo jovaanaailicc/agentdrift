@@ -79,28 +79,34 @@ class GardenPlot:
     number: int
     state: PlotState = PlotState.EMPTY
     growth: int = 0
+    crop: Storage = field(default_factory=Storage)   # what's waiting to be harvested
 
-    def update(self, seconds: int) -> None: 
-        if (self.state == PlotState.PLANTED):
-            self.growth += seconds
-        if (self.growth >= settings.GARDEN_GROW_SECONDS):
+    def update(self, seconds: int) -> None:
+        if self.state != PlotState.PLANTED:
+            return
+        self.growth += seconds
+        if self.growth >= settings.GARDEN_GROW_SECONDS:
             self.state = PlotState.READY
-    
-    def plant(self) -> bool: 
-        if (self.state == PlotState.EMPTY):
-            self.growth = 0
-            self.state = PlotState.PLANTED
-            return True
-        else: 
-            return False
+            self.crop.add("vegetables", settings.GARDEN_HARVEST_VEGETABLES)
+            self.crop.add("seeds", settings.GARDEN_HARVEST_SEEDS)
 
-    def harvest(self) -> int:
-        if (self.state == PlotState.READY):
-            self.growth = 0
-            self.state = PlotState.EMPTY
-            return settings.GARDEN_HARVEST_VEGETABLES
-        else:
+    def plant(self) -> bool:
+        if self.state != PlotState.EMPTY:
+            return False
+        self.state = PlotState.PLANTED
+        self.growth = 0
+        return True
+
+    def harvest(self, hands: Storage) -> int:
+        # move as much of the crop into hands as fits. Returns how many items moved.
+        if self.state != PlotState.READY:
             return 0
+        moved = transfer(self.crop, hands, "vegetables", self.crop.count("vegetables"))
+        moved += transfer(self.crop, hands, "seeds", self.crop.count("seeds"))
+        if self.crop.total() == 0:
+            self.state = PlotState.EMPTY
+            self.growth = 0
+        return moved
 
 @dataclass
 class Hearth:
@@ -181,18 +187,36 @@ if __name__ == "__main__":
     # --- GardenPlot: growing ---
     plot.update(23 * HOUR)
     assert plot.state == PlotState.PLANTED
-    assert plot.harvest() == 0            # not ready yet
+    assert plot.harvest(Storage(capacity=10)) == 0   # not ready yet
     for _ in range(120):                  # last hour in 30 s ticks
         plot.update(30)
     print("after 24 h:", plot)
     assert plot.state == PlotState.READY
 
-    # --- GardenPlot: harvesting ---
-    vegetables = plot.harvest()
-    print("harvested:", vegetables, "| plot now:", plot.state)
-    assert vegetables == 3
+        # --- GardenPlot: harvesting, everything fits ---
+    hands = Storage(capacity=10)
+    moved = plot.harvest(hands)
+    print("harvested:", moved, "| hands:", hands.items, "| plot now:", plot.state)
+    assert moved == 4                         # 3 vegetables + 1 seed
+    assert hands.count("vegetables") == 3
+    assert hands.count("seeds") == 1
     assert plot.state == PlotState.EMPTY
     assert plot.growth == 0
+
+    # --- GardenPlot: harvesting, not everything fits ---
+    plot2 = GardenPlot(1)
+    plot2.plant()
+    plot2.update(24 * HOUR)
+    small_hands = Storage(capacity=2)
+    moved = plot2.harvest(small_hands)
+    print("small hands took:", moved, "| left in plot:", plot2.crop.items)
+    assert moved == 2
+    assert plot2.state == PlotState.READY     # still something to collect
+    assert plot2.crop.total() == 2
+
+    moved = plot2.harvest(Storage(capacity=10))   # someone comes back for the rest
+    assert moved == 2
+    assert plot2.state == PlotState.EMPTY
 
     # --- Hearth: burning out ---
     hearth = Hearth()

@@ -14,3 +14,21 @@ NIGHT_END_HOUR = 5
 REAL_TIME = False
 # if true after every tick the laptop waits 30 seconds before another one
 # if false it starts another immediately
+
+# --- PLACES ---
+# name: (x, y, symbol). x goes right, y goes down, (0, 0) is the top-left corner.
+PLACES = {
+    "house": (9, 9, "H"),
+    "north_bush": (8, 3, "B"),
+    "east_bush": (16, 8, "B"),
+    "south_bush": (6, 15, "B"),
+    "garden": (11, 11, "G"),
+    "forest": (18, 18, "F"),
+}
+WALK_SECONDS_PER_TILE = 45
+
+# --- RESOURCES ---
+BUSH_MAX_BERRIES = 12
+BUSH_SECONDS_PER_BERRY = 60 * 60   # 1 berry per sim hour, full after 12 h
+BUSH_START_BERRIES = 6
+STORAGE_ITEMS = ("berries", "seeds", "wood")

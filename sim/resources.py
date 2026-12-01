@@ -2,9 +2,7 @@ from sim import settings
 from dataclasses import dataclass, field
 from enum import Enum
 
-
 @dataclass
-
 class Bush:
     place: str
     berries: int = settings.BUSH_START_BERRIES
@@ -31,8 +29,9 @@ class Bush:
 
 
 @dataclass
-class Storage: 
+class Storage:
     items: dict[str, int] = field(default_factory=dict)
+    capacity: int | None = None          # None = no limit (house); a number = hands
 
     def _check(self, item: str) -> None:
         if item not in settings.STORAGE_ITEMS:
@@ -42,16 +41,33 @@ class Storage:
         self._check(item)
         return self.items.get(item, 0)
 
-    def add(self, item: str, amount: int) -> None:
+    def total(self) -> int:
+        return sum(self.items.values())
+
+    def space(self) -> int:
+        if self.capacity is None:
+            return 10**9                 # effectively unlimited
+        return self.capacity - self.total()
+
+    def add(self, item: str, amount: int) -> int:
         self._check(item)
+        amount = min(amount, self.space())
         self.items[item] = self.count(item) + amount
+        return amount
 
     def take(self, item: str, amount: int) -> int:
         self._check(item)
-        taken = min(self.items.get(item), amount)
+        taken = min(amount, self.count(item))
         self.items[item] = self.count(item) - taken
         return taken
 
+
+def transfer(source: Storage, target: Storage, item: str, amount: int) -> int:
+    """Move up to `amount` of `item` from source to target. Returns how many moved."""
+    amount = min(amount, target.space())   # only what fits in the target
+    moved = source.take(item, amount)      # only what the source really has
+    target.add(item, moved)                # guaranteed to fit
+    return moved
 
 class PlotState(Enum):
     EMPTY = "empty"
@@ -195,5 +211,27 @@ if __name__ == "__main__":
     assert hearth.burning
     assert hearth.light() is False        # already burning
     print("relit:", hearth)
+
+        # --- Storage with capacity (hands) ---
+    hands = Storage(capacity=10)
+    assert hands.add("wood", 8) == 8
+    assert hands.add("berries", 5) == 2        # only 2 fit
+    assert hands.total() == 10
+    assert hands.space() == 0
+
+    # --- transfer: hands -> house (no limit) ---
+    house = Storage()
+    moved = transfer(hands, house, "wood", 8)
+    assert moved == 8
+    assert hands.count("wood") == 0
+    assert house.count("wood") == 8
+
+    # --- transfer: house -> hands, more than fits ---
+    house.add("berries", 15)
+    moved = transfer(house, hands, "berries", 15)
+    print("moved to hands:", moved, "| left in house:", house.count("berries"))
+    assert moved == 8                          # hands had 2 berries, so 8 more fit
+    assert hands.total() == 10
+    assert house.count("berries") == 7         # nothing lost: 15 - 8
 
     print("all resource tests passed")

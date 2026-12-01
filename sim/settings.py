@@ -46,3 +46,26 @@ HEARTH_SECONDS_PER_WOOD = 60 * 60
 
 CHOP_SECONDS = 30 * 60      # used later by the chop action
 CHOP_WOOD = 1
+
+# --- AGENTS ---
+FAMILY = [("Ana", 40), ("Ben", 42), ("Vera", 68), ("Leo", 15), ("Mia", 6)]
+START_PLACE = "house"
+
+NEED_MIN = 0
+NEED_MAX = 10
+HUNGER_START = 3
+ENERGY_START = 8
+SOCIAL_START = 7
+
+HUNGER_SECONDS_AWAKE = 2 * 60 * 60     # +1 hunger
+HUNGER_SECONDS_ASLEEP = 4 * 60 * 60    # +1 hunger
+FOOD_VALUE = {"berries": 1, "vegetables": 2}
+
+ENERGY_SECONDS_AWAKE = 2 * 60 * 60     # -1 energy
+ENERGY_PER_HOUR_SLEEP = 2
+ENERGY_PER_HOUR_SLEEP_COLD = 1         # fire is out
+
+SOCIAL_SECONDS_ALONE = 2 * 60 * 60     # -1 social
+SOCIAL_PER_TALK = 2
+
+CARRY_MAX = 10

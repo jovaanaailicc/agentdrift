@@ -1,0 +1,475 @@
+"""Rules of the world: what each action needs (check) and what it does (finish)."""
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from sim import settings
+from sim.action import Action
+from sim.agent import Agent, clamp
+from sim.resources import GardenPlot, PlotState, transfer
+from sim.world import World
+
+HOUSE = "house"
+GARDEN = "garden"
+FOREST = "forest"
+
+# A check returns None if the action is allowed, or a short reason why not.
+Check = Callable[[Agent, Action, World], str | None]
+# A finish applies the result when the action is done.
+Finish = Callable[[Agent, Action, World], None]
+
+
+@dataclass
+class Rule:
+    seconds: int      # how long it takes ("go" is computed from the distance)
+    check: Check
+    finish: Finish
+
+
+# --- helpers ---
+
+def find_agent(world: World, name: str | None) -> Agent | None:
+    return next((other for other in world.agents if other.name == name), None)
+
+
+def first_plot(world: World, state: PlotState) -> GardenPlot | None:
+    return next((plot for plot in world.plots if plot.state == state), None)
+
+
+# --- go ---
+
+def check_go(agent: Agent, action: Action, world: World) -> str | None:
+    if action.target not in world.world_map.locations:
+        return f"unknown place: {action.target}"
+    if action.target == agent.place:
+        return f"already at {action.target}"
+    return None
+
+
+def finish_go(agent: Agent, action: Action, world: World) -> None:
+    agent.place = action.target
+
+
+# --- pick berries ---
+
+def check_pick(agent: Agent, action: Action, world: World) -> str | None:
+    bush = world.bushes.get(agent.place)
+    if bush is None:
+        return "not at a bush"
+    if bush.berries == 0:
+        return "the bush is empty"
+    if agent.carrying.space() == 0:
+        return "hands are full"
+    return None
+
+
+def finish_pick(agent: Agent, action: Action, world: World) -> None:
+    bush = world.bushes[agent.place]
+    picked = bush.pick(min(settings.PICK_AMOUNT, agent.carrying.space()))
+    agent.carrying.add("berries", picked)
+
+
+# --- eat ---
+
+def check_eat(agent: Agent, action: Action, world: World) -> str | None:
+    if action.target not in settings.FOOD_VALUE:
+        return f"{action.target} is not food"
+    in_hands = agent.carrying.count(action.target) > 0
+    in_storage = agent.place == HOUSE and world.storage.count(action.target) > 0
+    if not (in_hands or in_storage):
+        return f"no {action.target} in hands or here"
+    return None
+
+
+def finish_eat(agent: Agent, action: Action, world: World) -> None:
+    got = agent.carrying.take(action.target, 1)
+    if got == 0 and agent.place == HOUSE:
+        got = world.storage.take(action.target, 1)
+    if got == 1:
+        agent.eat(action.target)
+
+
+# --- store / take (house storage) ---
+
+def check_store(agent: Agent, action: Action, world: World) -> str | None:
+    if agent.place != HOUSE:
+        return "the storage is in the house"
+    if action.target not in settings.STORAGE_ITEMS:
+        return f"unknown item: {action.target}"
+    if agent.carrying.count(action.target) == 0:
+        return f"no {action.target} in hands"
+    return None
+
+
+def finish_store(agent: Agent, action: Action, world: World) -> None:
+    transfer(agent.carrying, world.storage, action.target, action.amount)
+
+
+def check_take(agent: Agent, action: Action, world: World) -> str | None:
+    if agent.place != HOUSE:
+        return "the storage is in the house"
+    if action.target not in settings.STORAGE_ITEMS:
+        return f"unknown item: {action.target}"
+    if world.storage.count(action.target) == 0:
+        return f"no {action.target} in storage"
+    if agent.carrying.space() == 0:
+        return "hands are full"
+    return None
+
+
+def finish_take(agent: Agent, action: Action, world: World) -> None:
+    transfer(world.storage, agent.carrying, action.target, action.amount)
+
+
+# --- garden ---
+
+def check_plant(agent: Agent, action: Action, world: World) -> str | None:
+    if agent.place != GARDEN:
+        return "not in the garden"
+    if agent.carrying.count("seeds") == 0:
+        return "no seeds in hands"
+    if first_plot(world, PlotState.EMPTY) is None:
+        return "no empty plot"
+    return None
+
+
+def finish_plant(agent: Agent, action: Action, world: World) -> None:
+    plot = first_plot(world, PlotState.EMPTY)
+    if plot is not None and agent.carrying.take("seeds", 1) == 1:
+        plot.plant()
+
+
+def check_harvest(agent: Agent, action: Action, world: World) -> str | None:
+    if agent.place != GARDEN:
+        return "not in the garden"
+    if first_plot(world, PlotState.READY) is None:
+        return "nothing is ready to harvest"
+    if agent.carrying.space() == 0:
+        return "hands are full"
+    return None
+
+
+def finish_harvest(agent: Agent, action: Action, world: World) -> None:
+    plot = first_plot(world, PlotState.READY)
+    if plot is not None:
+        plot.harvest(agent.carrying)
+
+
+# --- wood and fire ---
+
+def check_chop(agent: Agent, action: Action, world: World) -> str | None:
+    if agent.place != FOREST:
+        return "not in the forest"
+    if agent.carrying.space() == 0:
+        return "hands are full"
+    return None
+
+
+def finish_chop(agent: Agent, action: Action, world: World) -> None:
+    agent.carrying.add("wood", settings.CHOP_WOOD)
+
+
+def check_add_wood(agent: Agent, action: Action, world: World) -> str | None:
+    if agent.place != HOUSE:
+        return "the hearth is in the house"
+    if action.amount < 1:
+        return "amount must be at least 1"
+    have = agent.carrying.count("wood")
+    if have < action.amount:
+        return f"only {have} wood in hands"
+    return None
+
+
+def finish_add_wood(agent: Agent, action: Action, world: World) -> None:
+    moved = agent.carrying.take("wood", action.amount)
+    world.hearth.add_wood(moved)
+
+
+def check_light(agent: Agent, action: Action, world: World) -> str | None:
+    if agent.place != HOUSE:
+        return "the hearth is in the house"
+    if world.hearth.burning:
+        return "the fire is already burning"
+    if world.hearth.wood < settings.HEARTH_MIN_WOOD_TO_LIGHT:
+        return (f"needs at least {settings.HEARTH_MIN_WOOD_TO_LIGHT} logs, "
+                f"the hearth has {world.hearth.wood}")
+    return None
+
+
+def finish_light(agent: Agent, action: Action, world: World) -> None:
+    world.hearth.light()
+
+
+# --- people ---
+
+def check_talk(agent: Agent, action: Action, world: World) -> str | None:
+    other = find_agent(world, action.target)
+    if other is None:
+        return f"no one called {action.target}"
+    if other is agent:
+        return "can't talk to yourself"
+    if other.place != agent.place:
+        return f"{other.name} is not here"
+    if other.asleep:
+        return f"{other.name} is asleep"
+    return None
+
+
+def finish_talk(agent: Agent, action: Action, world: World) -> None:
+    other = find_agent(world, action.target)
+    # the other agent may have left or fallen asleep in the meantime
+    if other is not None and other.place == agent.place and not other.asleep:
+        agent.talked()
+        other.talked()
+
+
+# --- rest and sleep ---
+
+def check_rest(agent: Agent, action: Action, world: World) -> str | None:
+    return None
+
+
+def finish_rest(agent: Agent, action: Action, world: World) -> None:
+    agent.energy = clamp(agent.energy + settings.REST_ENERGY)
+
+
+def check_sleep(agent: Agent, action: Action, world: World) -> str | None:
+    return None   # asleep agents are stopped earlier, in check()
+
+
+def finish_sleep(agent: Agent, action: Action, world: World) -> None:
+    agent.asleep = True
+
+
+def check_wake(agent: Agent, action: Action, world: World) -> str | None:
+    if not agent.asleep:
+        return "already awake"
+    return None
+
+
+def finish_wake(agent: Agent, action: Action, world: World) -> None:
+    agent.asleep = False
+
+
+# --- the table of all actions ---
+
+RULES: dict[str, Rule] = {
+    "go":       Rule(0, check_go, finish_go),
+    "pick":     Rule(settings.PICK_SECONDS, check_pick, finish_pick),
+    "eat":      Rule(settings.EAT_SECONDS, check_eat, finish_eat),
+    "store":    Rule(settings.STORE_SECONDS, check_store, finish_store),
+    "take":     Rule(settings.STORE_SECONDS, check_take, finish_take),
+    "plant":    Rule(settings.PLANT_SECONDS, check_plant, finish_plant),
+    "harvest":  Rule(settings.HARVEST_SECONDS, check_harvest, finish_harvest),
+    "chop":     Rule(settings.CHOP_SECONDS, check_chop, finish_chop),
+    "add_wood": Rule(settings.ADD_WOOD_SECONDS, check_add_wood, finish_add_wood),
+    "light":    Rule(settings.LIGHT_SECONDS, check_light, finish_light),
+    "talk":     Rule(settings.TALK_SECONDS, check_talk, finish_talk),
+    "rest":     Rule(settings.REST_SECONDS, check_rest, finish_rest),
+    "sleep":    Rule(0, check_sleep, finish_sleep),
+    "wake":     Rule(0, check_wake, finish_wake),
+}
+
+
+def check(agent: Agent, action: Action, world: World) -> str | None:
+    """None if the agent may start this action now, otherwise the reason it may not."""
+    rule = RULES.get(action.name)
+    if rule is None:
+        return f"unknown action: {action.name}"
+    if agent.asleep and action.name != "wake":
+        return "asleep: can only wake up"
+    return rule.check(agent, action, world)
+
+
+def duration_of(agent: Agent, action: Action, world: World) -> int:
+    if action.name == "go":
+        return world.world_map.walk_seconds(agent.place, action.target)
+    return RULES[action.name].seconds
+
+
+# --- part C: running actions over time ---
+
+CONTINUE = "continue"
+
+
+@dataclass
+class Event:
+    seconds: int      # sim time when it happened, from world.clock.seconds()
+    agent: str
+    kind: str         # "started", "finished", "cancelled", "impossible", "waiting"
+    action: str
+    detail: str = ""
+
+
+def needs_decision(agent: Agent, world: World) -> bool:
+    # Awake agents decide every tick; sleeping agents once per sim hour.
+    if not agent.asleep:
+        return True
+    return world.clock.seconds() % settings.SLEEP_DECISION_SECONDS == 0
+
+
+def stop_current(agent: Agent) -> None:
+    agent.current = None
+    agent.progress = 0
+    agent.duration = 0
+
+
+def step(agent: Agent, decision: Action, world: World, seconds: int) -> list[Event]:
+    # Apply one decision for one tick. Returns what happened, for the log.
+    now = world.clock.seconds()
+    events: list[Event] = []
+
+    if decision.name != CONTINUE:
+        # Choosing anything other than "continue" stops the current action,
+        # even if the new choice turns out to be impossible.
+        if agent.current is not None:
+            events.append(Event(now, agent.name, "cancelled", agent.current.name,
+                                f"{agent.progress}/{agent.duration} s done, chose {decision.name}"))
+            stop_current(agent)
+        reason = check(agent, decision, world)
+        if reason is not None:
+            events.append(Event(now, agent.name, "impossible", decision.name, reason))
+            return events
+        agent.current = decision
+        agent.duration = duration_of(agent, decision, world)
+        events.append(Event(now, agent.name, "started", decision.name, f"{agent.duration} s"))
+    elif agent.current is None:
+        # "continue" with nothing to continue: the agent waits (not logged while asleep)
+        if not agent.asleep:
+            events.append(Event(now, agent.name, "waiting", CONTINUE))
+        return events
+
+    # this tick's time counts toward the action, including the tick it started in
+    agent.progress += seconds
+    if agent.progress >= agent.duration:
+        finished = agent.current
+        RULES[finished.name].finish(agent, finished, world)
+        events.append(Event(now, agent.name, "finished", finished.name))
+        stop_current(agent)
+    return events
+
+
+if __name__ == "__main__":
+    from sim.world import create_world
+
+    world = create_world()
+    ana = world.agents[0]
+    ben = world.agents[1]
+
+    def run(agent: Agent, action: Action) -> str | None:
+        """Check, then finish at once (part C will add the waiting)."""
+        reason = check(agent, action, world)
+        if reason is None:
+            RULES[action.name].finish(agent, action, world)
+        return reason
+
+    # --- go ---
+    assert duration_of(ben, Action("go", "forest"), world) == 18 * 45   # 18 tiles
+    assert run(ben, Action("go", "forest")) is None
+    assert ben.place == "forest"
+    assert run(ben, Action("go", "forest")) == "already at forest"
+    assert run(ben, Action("go", "moon")) == "unknown place: moon"
+
+    # --- chop ---
+    assert run(ben, Action("chop")) is None
+    assert ben.carrying.count("wood") == 1
+    assert run(ben, Action("pick")) == "not at a bush"
+
+    # --- pick ---
+    run(ben, Action("go", "north_bush"))
+    assert run(ben, Action("pick")) is None
+    assert ben.carrying.count("berries") == 5          # bush started with 6
+    assert world.bushes["north_bush"].berries == 1
+
+    # --- store and eat ---
+    run(ben, Action("go", "house"))
+    assert run(ben, Action("store", "berries", amount=5)) is None
+    assert world.storage.count("berries") == 5
+    assert run(ben, Action("eat", "vegetables")) == "no vegetables in hands or here"
+    assert run(ben, Action("eat", "berries")) is None   # from storage
+    assert ben.hunger == 2
+    assert world.storage.count("berries") == 4
+
+    # --- fire ---
+    assert run(ben, Action("add_wood", amount=5)) == "only 1 wood in hands"
+    assert run(ben, Action("add_wood", amount=1)) is None
+    assert world.hearth.wood == 4
+    assert run(ben, Action("light")) == "the fire is already burning"
+
+    # --- talk ---
+    assert run(ben, Action("talk", "Ana")) is None
+    assert ben.social == 9 and ana.social == 9
+    assert run(ben, Action("talk", "Ben")) == "can't talk to yourself"
+    assert run(ben, Action("talk", "Zoran")) == "no one called Zoran"
+
+    # --- garden ---
+    assert run(ben, Action("take", "seeds", amount=2)) is None
+    assert ben.carrying.count("seeds") == 2
+    run(ben, Action("go", "garden"))
+    assert run(ben, Action("plant")) is None
+    assert world.plots[0].state == PlotState.PLANTED
+    assert ben.carrying.count("seeds") == 1
+    assert run(ben, Action("harvest")) == "nothing is ready to harvest"
+
+    # --- sleep ---
+    assert run(ben, Action("sleep")) is None
+    assert run(ben, Action("pick")) == "asleep: can only wake up"
+    assert run(ben, Action("wake")) is None
+    assert run(ben, Action("wake")) == "already awake"
+
+    # --- nonsense ---
+    assert run(ben, Action("fly")) == "unknown action: fly"
+
+    # === part C: actions over time ===
+    world = create_world()
+    leo = world.agents[3]
+    leo.place = "north_bush"
+    tick = settings.TICK_SECONDS
+    keep_going = Action(CONTINUE)
+
+    def kinds(events: list[Event]) -> list[str]:
+        return [event.kind for event in events]
+
+    # --- an action takes time; the result comes at the end ---
+    assert kinds(step(leo, Action("pick"), world, tick)) == ["started"]
+    for _ in range(18):                       # 1 + 18 ticks = 570 s of 600
+        step(leo, keep_going, world, tick)
+    assert leo.current.name == "pick" and leo.progress == 570
+    assert leo.carrying.count("berries") == 0           # nothing yet
+    assert kinds(step(leo, keep_going, world, tick)) == ["finished"]
+    assert leo.carrying.count("berries") == 5
+    assert leo.current is None
+
+    # --- "continue" with nothing to do = waiting ---
+    assert kinds(step(leo, keep_going, world, tick)) == ["waiting"]
+
+    # --- choosing something else cancels, and gives nothing ---
+    step(leo, Action("pick"), world, tick)
+    for _ in range(5):
+        step(leo, keep_going, world, tick)
+    events = step(leo, Action("eat", "berries"), world, tick)
+    print("cancel:", events[0])
+    assert kinds(events) == ["cancelled", "started"]
+    assert events[0].detail == "180/600 s done, chose eat"
+    assert world.bushes["north_bush"].berries == 1      # the bush was not picked
+    for _ in range(9):                                   # eat: 300 s = 10 ticks
+        step(leo, keep_going, world, tick)
+    assert leo.hunger == 2 and leo.current is None
+
+    # --- an impossible choice still cancels the current action ---
+    step(leo, Action("pick"), world, tick)
+    events = step(leo, Action("chop"), world, tick)
+    assert kinds(events) == ["cancelled", "impossible"]
+    assert events[1].detail == "not in the forest"
+    assert leo.current is None
+
+    # --- sleep starts at once; asleep agents decide once an hour ---
+    assert kinds(step(leo, Action("sleep"), world, tick)) == ["started", "finished"]
+    assert leo.asleep
+    assert needs_decision(leo, world)                    # sim time 0 = on the hour
+    world.clock.advance()
+    assert not needs_decision(leo, world)                # 30 s past the hour
+    assert step(leo, keep_going, world, tick) == []      # sleeping quietly
+    assert kinds(step(leo, Action("wake"), world, tick)) == ["started", "finished"]
+    assert not leo.asleep
+
+    print("all action tests passed")

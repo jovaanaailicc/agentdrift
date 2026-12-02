@@ -84,3 +84,7 @@ REST_SECONDS = 30 * 60
 REST_ENERGY = 1
 
 SLEEP_DECISION_SECONDS = 60 * 60   # asleep agents are asked once per sim hour
+
+# --- DISPLAY ---
+SHOW_EVERY_SECONDS = 60 * 60   # fast mode: redraw once per sim hour
+SHOW_PAUSE = 0.5            # fast mode: seconds to wait after each redraw, so you can watch

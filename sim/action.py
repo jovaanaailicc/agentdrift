@@ -7,6 +7,14 @@ class Action:
     target: str | None = None  # a place, an item, or another agent's name
     amount: int = 1
 
+@dataclass
+class Decision:
+    """One answer from a brain: who chose what, when, and why."""
+    tick: int
+    agent: str
+    action: Action
+    decided_by: str            # "rules", "ai" or "fallback"
+    reason: str = ""
 
 if __name__ == "__main__":
     go = Action("go", target="forest")
@@ -15,4 +23,8 @@ if __name__ == "__main__":
     print(go, eat, add_wood, sep="\n")
     assert go.amount == 1
     assert add_wood.target is None
+
+    decision = Decision(tick=5, agent="Ben", action=go, decided_by="rules")
+    assert decision.reason == ""
+    print(decision)
     print("action tests passed")

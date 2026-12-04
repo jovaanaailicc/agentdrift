@@ -1,26 +1,36 @@
 # Run the simulation: python main.py
+
+# If the run's database already has saved ticks, the run continues from the last one.
+
+import sqlite3
 import time
 from collections import Counter
 
-from sim import settings
-from sim.action import Action
+from sim import db, settings
+from sim.action import Action, Decision
 from sim.actions import CONTINUE, HOUSE, Event, needs_decision, step
 from sim.brains import decide
 from sim.display import show
 from sim.world import World, create_world
 
 
-def tick(world: World) -> list[Event]:
-    # Advance the whole world by one tick. Returns everything that happened.
+def tick(world: World) -> tuple[list[Decision], list[Event]]:
+    # Advance the whole world by one tick. Returns the decisions made and what happened.
     seconds = settings.TICK_SECONDS
+    now = world.clock.ticks
+    decisions: list[Decision] = []
     events: list[Event] = []
 
     # 1. agents: needs change, then each one decides and acts
     for agent in world.agents:
         warm = world.hearth.burning and agent.place == HOUSE
         agent.update(seconds, fire_burning=warm)
-        decision = decide(agent, world) if needs_decision(agent, world) else Action(CONTINUE)
-        events.extend(step(agent, decision, world, seconds))
+        if needs_decision(agent, world):
+            action = decide(agent, world)
+            decisions.append(Decision(now, agent.name, action, decided_by=settings.BRAIN))
+        else:
+            action = Action(CONTINUE)   # asleep between hourly checks: not a decision
+        events.extend(step(agent, action, world, seconds))
 
     # 2. the world: bushes grow, crops grow, the fire burns
     for bush in world.bushes.values():
@@ -31,25 +41,47 @@ def tick(world: World) -> list[Event]:
 
     # 3. time moves on
     world.clock.advance()
-    return events
+    return decisions, events
+
+
+def open_run() -> tuple[sqlite3.Connection, World]:
+    # Continue the run saved in DB_PATH, or start a new one there.
+    conn = db.connect(settings.DB_PATH)
+    world = db.load_world(conn)
+    if world is None:
+        world = create_world()
+        db.start_run(conn, world, name=settings.RUN_NAME, brain=settings.BRAIN)
+        print(f"New run '{settings.RUN_NAME}' in {settings.DB_PATH}")
+    else:
+        print(f"Continuing from tick {world.clock.ticks} ({world.clock})")
+    return conn, world
 
 
 def main() -> None:
-    world = create_world()
+    conn, world = open_run()
     counts: Counter[str] = Counter()
+    saved_tick = world.clock.ticks
     ticks_per_frame = max(1, settings.SHOW_EVERY_SECONDS // settings.TICK_SECONDS)
 
-    show(world)
-    while not world.clock.is_finished():
-        for event in tick(world):
-            counts[event.kind] += 1
+    try:
+        show(world)
+        while not world.clock.is_finished():
+            decisions, events = tick(world)
+            db.save_tick(conn, world, decisions, events)
+            saved_tick = world.clock.ticks
+            counts.update(event.kind for event in events)
 
-        if settings.REAL_TIME:
-            show(world)
-            time.sleep(settings.TICK_SECONDS)
-        elif world.clock.ticks % ticks_per_frame == 0:
-            show(world)
-            time.sleep(settings.SHOW_PAUSE)
+            if settings.REAL_TIME:
+                show(world)
+                time.sleep(settings.TICK_SECONDS)
+            elif world.clock.ticks % ticks_per_frame == 0:
+                show(world)
+                time.sleep(settings.SHOW_PAUSE)
+    except KeyboardInterrupt:
+        print(f"\nStopped. Saved up to tick {saved_tick}; run again to continue from there.")
+        return
+    finally:
+        conn.close()
 
     show(world)
     print("\nFinished.", dict(counts))

@@ -93,3 +93,7 @@ SHOW_PAUSE = 0.5            # fast mode: seconds to wait after each redraw, so y
 BRAIN = "rules"               # "rules" now; "ai" from step 4
 RUN_NAME = "test"
 DB_PATH = "runs/test.db"      # one file per run; a new name starts a new run
+
+LLM_MODEL = "claude-haiku-5-5"
+LLM_MAX_TOKENS = 300  # max tokens allowed in each response 
+LLM_EFFORT = None # decided after the trial run

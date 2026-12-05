@@ -13,4 +13,6 @@ the simulation is done in less than a minute, shown with a 0.5 seconds pause
 step 2 is done: connected SQLite database for keeping logs and data from test runs.
 
 ## run
+run pip install -r requirements.txt 
+
 from project root folder: python main.py

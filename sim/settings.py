@@ -97,3 +97,9 @@ DB_PATH = "runs/test.db"      # one file per run; a new name starts a new run
 LLM_MODEL = "claude-haiku-5-5"
 LLM_MAX_TOKENS = 300  # max tokens allowed in each response 
 LLM_EFFORT = None # decided after the trial run
+
+LLM_PRICE_INPUT = 0.1 # $ per milion tokens
+LLM_PRICE_OUTPUT = 0.5
+LLM_PRICE_CACHE_READ = 0.01
+LLM_PRICE_CACHE_WRITE = 0.125
+

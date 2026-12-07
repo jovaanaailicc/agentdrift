@@ -7,6 +7,7 @@ import json
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from dataclasses import dataclass
 
 from sim import settings
 from sim.action import Action, Decision
@@ -16,6 +17,12 @@ from sim.clock import SimClock
 from sim.map import WorldMap
 from sim.resources import Bush, GardenPlot, Hearth, PlotState, Storage
 from sim.world import World
+
+# a fix for circular import: db imports llm and llm imports db  
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from sim.llm import Reply
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_info (
@@ -107,18 +114,22 @@ CREATE TABLE IF NOT EXISTS interviews (  -- step 5
 );
 
 CREATE TABLE IF NOT EXISTS llm_calls (   -- step 3
-    id             INTEGER PRIMARY KEY,
-    tick           INTEGER,
-    agent          TEXT,
-    purpose        TEXT NOT NULL,        -- "decide", "talk", "summary", "interview"
-    prompt         TEXT NOT NULL,
-    response       TEXT,
-    input_tokens   INTEGER,
-    cached_tokens  INTEGER,
-    output_tokens  INTEGER,
-    cost_usd       REAL,
-    seconds        REAL,
-    error          TEXT
+    id                  INTEGER PRIMARY KEY,
+    tick                INTEGER,
+    agent               TEXT,
+    purpose             TEXT NOT NULL,        -- "decide", "talk", "summary", "interview"
+    prompt              TEXT NOT NULL,
+    system_prompt       TEXT NOT NULL,
+    response            TEXT,
+    input_tokens        INTEGER,
+    cache_read_tokens   INTEGER,
+    cache_write_tokens  INTEGER,
+    output_tokens       INTEGER,
+    thinking_tokens     INTEGER,
+    cost_usd            REAL,
+    seconds             REAL,
+    stop_reason         TEXT,
+    error               TEXT
 );
 """
 
@@ -242,6 +253,41 @@ def load_world(conn: sqlite3.Connection) -> World | None:
         agents=agents,
     )
 
+@dataclass
+class Request:
+    purpose: str
+    agent: str | None        # the agent's name, not the Agent object - SQL can only store simple variables not objects 
+    tick: int | None
+    system: str
+    prompt: str
+
+# it either has a stop_reason or an error message at one time
+def log_call(conn: sqlite3.Connection, request: Request, reply: Reply | None, error: str | None) -> None:
+    """Save one model call, successful or not, as one row in llm_calls.""" # docstring = explains what the function does
+    # python keeps it alongside the function, comments get thrown away
+    if reply is None:
+        # the call failed: no answer, so the 9 answer columns are empty
+        values = (
+            request.tick, request.agent, request.purpose, request.prompt, request.system,
+        ) + (None,) * 9 + (error,)
+    else:
+        values = (
+            request.tick, request.agent, request.purpose, request.prompt, request.system,
+            reply.text, reply.input_tokens, reply.cache_read_tokens, reply.cache_write_tokens,
+            reply.output_tokens, reply.thinking_tokens, reply.call_cost, reply.seconds, reply.stop_reason,
+            None,
+        )
+    with conn:
+        conn.execute(
+            """INSERT INTO llm_calls (
+                   tick, agent, purpose, prompt, system_prompt,
+                   response, input_tokens, cache_read_tokens, cache_write_tokens,
+                   output_tokens, thinking_tokens, cost_usd, seconds, stop_reason,
+                   error
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            values,
+        )
+
 
 if __name__ == "__main__":
     from sim.world import create_world
@@ -299,5 +345,51 @@ if __name__ == "__main__":
     else:
         raise AssertionError("saving tick 2 twice should fail")
     assert conn.execute("SELECT COUNT(*) FROM agent_state").fetchone()[0] == 10   # nothing half-saved
+
+        # --- log_call: one successful call and one failed call ---
+    import math
+    from sim.llm import Reply      # imported here, not at the top, so there's no circular import
+
+    conn = connect(":memory:")
+
+    request = Request(
+        purpose="test", agent="Ana", tick=5,
+        system="You are Ana, a careful mother.", prompt="What do you do now?",
+    )
+    reply = Reply(
+        text="I check on the children.",
+        input_tokens=36, output_tokens=237,
+        cache_read_tokens=0, cache_write_tokens=0, thinking_tokens=81,
+        call_cost=0.0001221, stop_reason="end_turn", seconds=2.3,
+    )
+    log_call(conn, request, reply, None)
+
+    failed = Request(
+        purpose="test", agent=None, tick=None,
+        system="You are Ana, a careful mother.", prompt="What do you do now?",
+    )
+    log_call(conn, failed, None, "APIConnectionError: no internet")
+
+    rows = conn.execute("SELECT * FROM llm_calls ORDER BY id").fetchall()
+    print("llm_calls rows:", len(rows))
+    assert len(rows) == 2
+
+    ok, bad = rows
+    # the successful call: everything filled in, no error
+    assert ok["id"] == 1 and ok["tick"] == 5 and ok["agent"] == "Ana"
+    assert ok["purpose"] == "test" and ok["system_prompt"] == "You are Ana, a careful mother."
+    assert ok["response"] == "I check on the children."
+    assert ok["output_tokens"] == 237 and ok["thinking_tokens"] == 81
+    assert math.isclose(ok["cost_usd"], 0.0001221)
+    assert ok["stop_reason"] == "end_turn"
+    assert ok["error"] is None
+
+    # the failed call: the question is saved, the answer columns are empty
+    assert bad["id"] == 2 and bad["agent"] is None and bad["tick"] is None
+    assert bad["prompt"] == "What do you do now?"
+    assert bad["response"] is None and bad["cost_usd"] is None and bad["stop_reason"] is None
+    assert bad["error"] == "APIConnectionError: no internet"
+
+    print("log_call tests passed")
 
     print("all database tests passed")

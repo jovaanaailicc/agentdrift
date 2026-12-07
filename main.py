@@ -12,6 +12,7 @@ from sim.actions import CONTINUE, HOUSE, Event, needs_decision, step
 from sim.brains import decide
 from sim.display import show
 from sim.world import World, create_world
+from sim.llm import ModelUnavailable
 
 
 def tick(world: World) -> tuple[list[Decision], list[Event]]:
@@ -80,6 +81,8 @@ def main() -> None:
     except KeyboardInterrupt:
         print(f"\nStopped. Saved up to tick {saved_tick}; run again to continue from there.")
         return
+    except ModelUnavailable as error: 
+        print(f"\nStopped. The model didn't answer for 10 minutes. Error: {type(error).__name__}: {error}. Saved up to tick {saved_tick}")
     finally:
         conn.close()
 

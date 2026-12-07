@@ -103,3 +103,7 @@ LLM_PRICE_OUTPUT = 0.5
 LLM_PRICE_CACHE_READ = 0.01
 LLM_PRICE_CACHE_WRITE = 0.125
 
+LLM_ATTEMPTS = 10 # in case of invalid answer, how many more times does the model get asked 
+LLM_WAIT = 30 # 30s wait between attempts 
+LLM_TIMEOUT_SECONDS = 120 # max 2min wait for one request: after that APITimeOutError
+

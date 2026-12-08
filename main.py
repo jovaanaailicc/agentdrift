@@ -10,23 +10,28 @@ from pathlib import Path
 from sim import brains, ai_brain
 from sim import db, settings
 from sim.action import Action, Decision
-from sim.actions import CONTINUE, HOUSE, Event, needs_decision, step
+from sim.actions import CONTINUE, HOUSE, Event, Message, body_rules, needs_decision, speak, step
 from sim.display import show
 from sim.world import World, create_world
 from sim.llm import ModelUnavailable
 
 
-def tick(world: World, conn: sqlite3.Connection) -> tuple[list[Decision], list[Event]]:
-    # Advance the whole world by one tick. Returns the decisions made and what happened.
+def tick(world: World, conn: sqlite3.Connection) -> tuple[list[Decision], list[Event], list[Message]]:
+    # Advance the whole world by one tick. Returns the decisions made, what happened, and what was said.
     seconds = settings.TICK_SECONDS
     now = world.clock.ticks
     decisions: list[Decision] = []
     events: list[Event] = []
+    messages: list[Message] = []
 
     # 1. agents: needs change, then each one decides and acts
     for agent in world.agents:
+        if agent.dead:
+            continue                    # not updated, not asked, costs nothing
         warm = world.hearth.burning and agent.place == HOUSE
         agent.update(seconds, fire_burning=warm)
+        events.extend(body_rules(agent, world))
+        if agent.dead: continue
         if needs_decision(agent, world):
             if settings.BRAIN == "ai":
                 decision = ai_brain.decide(agent, world, conn)
@@ -36,8 +41,12 @@ def tick(world: World, conn: sqlite3.Connection) -> tuple[list[Decision], list[E
             decisions.append(decision)
             action = decision.action
         else:
+            decision = None
             action = Action(CONTINUE)   # asleep between hourly checks: not a decision
         events.extend(step(agent, action, world, seconds))
+        # speaking is not an action: heard at the speaker's place after the step
+        if decision is not None and decision.say:
+            messages.extend(speak(agent, decision.say, world))
 
     # 2. the world: bushes grow, crops grow, the fire burns
     for bush in world.bushes.values():
@@ -48,7 +57,7 @@ def tick(world: World, conn: sqlite3.Connection) -> tuple[list[Decision], list[E
 
     # 3. time moves on
     world.clock.advance()
-    return decisions, events
+    return decisions, events, messages
 
 def run_path(n: int) -> Path:
     return Path(settings.RUNS_DIR) / f"run{n}.db"
@@ -94,8 +103,8 @@ def main() -> None:
     try:
         show(world)
         while not world.clock.is_finished():
-            decisions, events = tick(world, conn)
-            db.save_tick(conn, world, decisions, events)
+            decisions, events, messages = tick(world, conn)
+            db.save_tick(conn, world, decisions, events, messages)
             saved_tick = world.clock.ticks
             counts.update(event.kind for event in events)
 

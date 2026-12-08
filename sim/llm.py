@@ -12,10 +12,10 @@ from dataclasses import dataclass
 # in Java called an adapter, single class that wrapps an outside library
 
 load_dotenv()
-_client = anthropic.Anthropic() # _ to show that the variable is private to only this file 
-# __word__ is reserved for Pythons own special names: __init__, __main__
 
-_client = anthropic.Anthropic(max_retries=0, timeout=settings.LLM_TIMEOUT_SECONDS) # turn off Anthropics default retries
+# _ to show that the variable is private to only this file 
+# # __word__ is reserved for Pythons own special names: __init__, __main__
+_client = anthropic.Anthropic(max_retries=0, timeout=settings.LLM_TIMEOUT_SECONDS) # turn off Anthropics default retries and create client
 
 # If the error is temporary it makes sense to retry
 def _is_temporary(error: Exception) -> bool:
@@ -71,6 +71,16 @@ def ask (system: str, prompt: str, max_token: int | None = None) -> Reply:
         stop_reason=message.stop_reason,
         seconds=time.perf_counter() - start,
     )
+
+def count_tokens(system: str, prompt: str) -> int:
+    """How many input tokens this question would cost. Free, generates nothing,
+    but needs the API key and the internet like a normal call."""
+    result = _client.messages.count_tokens(
+        model=settings.LLM_MODEL,
+        system=system,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return result.input_tokens
 
 # private function
 def _call_once(conn: sqlite3.Connection, request: Request, max_tokens: int = settings.LLM_MAX_TOKENS) -> Reply:
@@ -132,6 +142,14 @@ if __name__ == "__main__":
     row = conn.execute("SELECT * FROM llm_calls ORDER BY id DESC").fetchone()
     assert math.isclose(row["cost_usd"], reply.call_cost) and row["error"] is None
     assert count_rows() == 1
+
+    # --- 2b. count_tokens: free, nothing is generated or saved ---
+    from sim.prompts import PERSONALITIES, rules_text
+    small = count_tokens(request.system, request.prompt)
+    full = count_tokens(rules_text() + "\n\n" + PERSONALITIES["Ana"], request.prompt)
+    print(f"tokens: test question {small}, full rules + Ana {full}")
+    assert 0 < small < full
+    assert count_rows() == 1                                  # not logged as a call
 
     # --- 3. _call_once: a failure is saved and raised as an API error ---
     real_model = settings.LLM_MODEL

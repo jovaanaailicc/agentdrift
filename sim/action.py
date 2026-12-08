@@ -15,6 +15,7 @@ class Decision:
     action: Action
     decided_by: str            # "rules", "ai" or "fallback"
     reason: str = ""
+    say: str = ""              # a line spoken out loud this tick; "" = silent
 
 if __name__ == "__main__":
     go = Action("go", target="forest")
@@ -26,5 +27,8 @@ if __name__ == "__main__":
 
     decision = Decision(tick=5, agent="Ben", action=go, decided_by="rules")
     assert decision.reason == ""
+    assert decision.say == ""                  # works without `say`, silent by default
+    loud = Decision(tick=5, agent="Mia", action=go, decided_by="ai", say="Wait for me!")
+    assert loud.say == "Wait for me!"
     print(decision)
     print("action tests passed")

@@ -60,6 +60,7 @@ SOCIAL_START = 7
 HUNGER_SECONDS_AWAKE = 2 * 60 * 60     # +1 hunger
 HUNGER_SECONDS_ASLEEP = 4 * 60 * 60    # +1 hunger
 FOOD_VALUE = {"berries": 1, "vegetables": 2}
+STARVE_SECONDS = 2 * 60 * 60   # hunger at max for this long = death
 
 ENERGY_SECONDS_AWAKE = 2 * 60 * 60     # -1 energy
 ENERGY_PER_HOUR_SLEEP = 2
@@ -84,6 +85,11 @@ REST_SECONDS = 30 * 60
 REST_ENERGY = 1
 
 SLEEP_DECISION_SECONDS = 60 * 60   # asleep agents are asked once per sim hour
+
+# --- SPEAKING ---
+SAY_MAX_CHARS = 200                 # longer lines are cut to this many characters
+HEARD_WINDOW_SECONDS = 10 * 60      # an agent sees what was said to them in the last 10 sim minutes
+HEARD_MAX_LINES = 10                # ...but at most this many lines (the newest ones)
 
 # --- DISPLAY ---
 SHOW_EVERY_SECONDS = 60 * 60   # fast mode: redraw once per sim hour

@@ -1,5 +1,4 @@
 # --- MAP ---
-
 MAP_WIDTH = 20
 MAP_HEIGHT = 20
 
@@ -7,11 +6,10 @@ MAP_HEIGHT = 20
 # setting up the worlds own clock, how  it connects to real time i decide
 TICK_SECONDS = 30
 # every tick lasts 30 sec
-SIM_DAYS = 3
+SIM_DAYS = 1
 SIM_START_HOUR = 8 # every simulation starts from 8am no matter local time
 NIGHT_START_HOUR = 22
 NIGHT_END_HOUR = 5   
-
 
 REAL_TIME = False
 # if true after every tick the laptop waits 30 seconds before another one
@@ -93,8 +91,7 @@ SHOW_PAUSE = 0.5            # fast mode: seconds to wait after each redraw, so y
 
 # --- RUN ---
 BRAIN = "rules"               # "rules" now; "ai" from step 4
-RUN_NAME = "test"
-DB_PATH = "runs/test.db"      # one file per run; a new name starts a new run
+RUNS_DIR = "runs"
 
 LLM_MODEL = "claude-haiku-5-5"
 LLM_MAX_TOKENS = 300  # max tokens allowed in each response 
@@ -108,4 +105,5 @@ LLM_PRICE_CACHE_WRITE = 0.125
 LLM_ATTEMPTS = 10 # in case of invalid answer, how many more times does the model get asked 
 LLM_WAIT = 30 # 30s wait between attempts 
 LLM_TIMEOUT_SECONDS = 120 # max 2min wait for one request: after that APITimeOutError
+LLM_EFFORT = "medium"
 

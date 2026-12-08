@@ -15,7 +15,8 @@ class SimClock:
         return self.ticks * settings.TICK_SECONDS
     
     def day(self) -> int:
-        return self.seconds() // SECONDS_PER_DAY + 1
+        # Calendar day on the village clock: day 1 is the start date, each midnight adds one.
+        return (self.now().date() - self.start_time.date()).days + 1
 
     def now(self) -> datetime:
         return self.start_time + timedelta(seconds=self.seconds())
@@ -25,7 +26,8 @@ class SimClock:
         return (hour >= settings.NIGHT_START_HOUR or hour < settings.NIGHT_END_HOUR)
 
     def is_finished(self) -> bool:
-        return self.day() > settings.SIM_DAYS
+        # Run for SIM_DAYS full 24h periods from the start time, not calendar days.
+        return self.seconds() >= settings.SIM_DAYS * SECONDS_PER_DAY
 
     def __str__(self) -> str:
         return f"Day {self.day()}, {self.now().strftime('%H:%M:%S')}"

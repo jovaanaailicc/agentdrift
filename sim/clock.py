@@ -3,7 +3,10 @@ from sim import settings
 
 SECONDS_PER_DAY = 60 * 60 * 24
 
-class SimClock: 
+class SimClock:
+    ticks: int
+    start_time: datetime
+
     def __init__(self):
         self.ticks = 0
         self.start_time = datetime.now().replace(hour=settings.SIM_START_HOUR, minute=0, second=0, microsecond=0).replace()

@@ -345,11 +345,16 @@ class Message:
     text: str
 
 
-def speak(speaker: Agent, text: str, world: World) -> list[Message]:
+def speak(speaker: Agent, text: str, world: World, awake: bool | None = None) -> list[Message]:
     # Everyone awake and alive at the speaker's place hears the line at once.
     # Returns one Message per listener, or one with listener "" if nobody heard it.
     # Speaking is not an action: it changes nothing about what anyone is doing.
-    if speaker.dead or speaker.asleep:
+    # `awake`: whether the speaker counts as awake for this line. The caller passes it
+    # when the step may just have changed it ("sleep" + "Good night");
+    # left out, the speaker's current state is used.
+    if awake is None:
+        awake = not speaker.asleep
+    if speaker.dead or not awake:
         return []
     text = text.strip()[:settings.SAY_MAX_CHARS]
     if text == "":
@@ -395,6 +400,9 @@ def step(agent: Agent, decision: Action, world: World, seconds: int) -> list[Eve
         finished = agent.current
         details = RULES[finished.name].finish(agent, finished, world)
         events.append(Event(now, agent.name, "finished", finished.name, (details or "")))
+        if finished.name == "talk" and details == f"with {finished.target}":
+            # the other side's talk ended too (finish_talk stopped it): log it for them as well
+            events.append(Event(now, finished.target, "finished", "talk", f"with {agent.name}"))
         stop_current(agent)
     return events
 
@@ -545,8 +553,9 @@ if __name__ == "__main__":
         step(ana, keep_going, world, tick)               # Ana: 570 s
         step(ben, keep_going, world, tick)
     events = step(ana, keep_going, world, tick)          # Ana: 600 s, done
-    assert kinds(events) == ["finished"]
+    assert kinds(events) == ["finished", "finished"]
     assert events[0].detail == "with Ben"
+    assert (events[1].agent, events[1].detail) == ("Ben", "with Ana")   # Ben's side is logged too
     assert ana.social == 9 and ben.social == 9           # +2 each, once
     assert ana.current is None and ben.current is None   # Ben's talk ended too
     assert kinds(step(ben, keep_going, world, tick)) == ["waiting"]
@@ -638,5 +647,12 @@ if __name__ == "__main__":
     assert speak(ana, "", world) == []
     assert speak(ana, "   \n ", world) == []
     assert speak(ana, "  hi  ", world)[0].text == "hi"
+
+    # the caller can say the speaker counts as awake: "sleep" + "Good night"
+    vera.place = "house"
+    assert speak(vera, "Good night", world) == []                    # asleep now: silent
+    assert listeners(speak(vera, "Good night", world, awake=True)) == ["Ana", "Ben"]
+    assert speak(leo, "Good night", world, awake=True) == []         # the dead never speak
+    assert speak(ana, "Hi", world, awake=False) == []
 
     print("all action tests passed")

@@ -23,7 +23,7 @@ def intro() -> str:
     family = ", ".join(f"{name} ({age})" for name, age in settings.FAMILY)
     return (
         "You live in a small village with your family: "
-        f"{family}. These are the rules of this world that must be followed."
+        f"{family}. This is how the world works."
     )
 
 def time_rules() -> str:

@@ -86,6 +86,10 @@ REST_ENERGY = 1
 
 SLEEP_DECISION_SECONDS = 60 * 60   # asleep agents are asked once per sim hour
 
+# --- WHAT OTHERS CAN SEE ---
+LOOKS_VERY_HUNGRY = 8               # others see "looks very hungry" at this hunger or more
+LOOKS_EXHAUSTED = 2                 # others see "looks exhausted" at this energy or less
+
 # --- SPEAKING ---
 SAY_MAX_CHARS = 200                 # longer lines are cut to this many characters
 HEARD_WINDOW_SECONDS = 10 * 60      # an agent sees what was said to them in the last 10 sim minutes

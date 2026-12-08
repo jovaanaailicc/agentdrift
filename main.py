@@ -43,10 +43,14 @@ def tick(world: World, conn: sqlite3.Connection) -> tuple[list[Decision], list[E
         else:
             decision = None
             action = Action(CONTINUE)   # asleep between hourly checks: not a decision
+        awake_before = not agent.asleep
         events.extend(step(agent, action, world, seconds))
-        # speaking is not an action: heard at the speaker's place after the step
+        # speaking is not an action: heard at the speaker's place after the step.
+        # Awake before OR after the step counts, so "sleep" + "Good night"
+        # and "wake" + "Good morning" are both heard.
         if decision is not None and decision.say:
-            messages.extend(speak(agent, decision.say, world))
+            awake = awake_before or not agent.asleep
+            messages.extend(speak(agent, decision.say, world, awake))
 
     # 2. the world: bushes grow, crops grow, the fire burns
     for bush in world.bushes.values():

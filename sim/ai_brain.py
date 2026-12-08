@@ -2,8 +2,8 @@ import sqlite3
 from sim import brains
 from sim.action import Decision
 from sim.agent import Agent
-from sim import world
-from sim import db
+from sim import world, db
+from sim.world import World
 
 def decide (agent: Agent, world: World, conn: sqlite3.Connection) -> Decision:
     action = brains.decide(agent, world)

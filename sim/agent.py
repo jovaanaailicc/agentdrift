@@ -12,7 +12,7 @@ class Agent:
     name: str
     age: int
     place: str = settings.START_PLACE
-    hunger: int = settings.HUNGER_START
+    hunger: float = settings.HUNGER_START
     energy: float = settings.ENERGY_START
     social: float = settings.SOCIAL_START
     asleep: bool = False

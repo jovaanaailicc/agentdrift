@@ -6,7 +6,7 @@ SECONDS_PER_DAY = 60 * 60 * 24
 class SimClock: 
     def __init__(self):
         self.ticks = 0
-        self.start_time = datetime.now()
+        self.start_time = datetime.now().replace(hour=settings.SIM_START_HOUR, minute=0, second=0, microsecond=0).replace()
 
     def advance(self):
         self.ticks += 1
@@ -32,6 +32,8 @@ class SimClock:
 
 if __name__ == "__main__":
     clock = SimClock()
+    start = clock.now()
+    assert (start.hour, start.minute, start.second, start.microsecond) == (settings.SIM_START_HOUR, 0, 0, 0)
     print(clock)
     while not clock.is_finished():
         clock.advance()

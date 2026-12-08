@@ -3,3 +3,4 @@ __pycache__/
 .env
 runs/
 hello_bot.py
+*.png

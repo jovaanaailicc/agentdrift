@@ -15,8 +15,7 @@ FOREST = "forest"
 # A check returns None if the action is allowed, or a short reason why not.
 Check = Callable[[Agent, Action, World], str | None]
 # A finish applies the result when the action is done.
-Finish = Callable[[Agent, Action, World], None]
-
+Finish = Callable[[Agent, Action, World], str | None]
 
 @dataclass
 class Rule:
@@ -214,13 +213,16 @@ def check_talk(agent: Agent, action: Action, world: World) -> str | None:
     return None
 
 
-def finish_talk(agent: Agent, action: Action, world: World) -> None:
+def finish_talk(agent: Agent, action: Action, world: World) -> str | None:
     other = find_agent(world, action.target)
     # the other agent may have left or fallen asleep in the meantime
-    if other is not None and other.place == agent.place and not other.asleep:
+    # checks that the other agent is talking to him also
+    if other is not None and other.place == agent.place and not other.asleep and other.current is not None and other.current.name == "talk" and other.current.target == agent.name:
         agent.talked()
+        stop_current(other)
         other.talked()
-
+        return f"with {other.name}"
+    return "no answer"
 
 # --- rest and sleep ---
 
@@ -342,8 +344,8 @@ def step(agent: Agent, decision: Action, world: World, seconds: int) -> list[Eve
     agent.progress += seconds
     if agent.progress >= agent.duration:
         finished = agent.current
-        RULES[finished.name].finish(agent, finished, world)
-        events.append(Event(now, agent.name, "finished", finished.name))
+        details = RULES[finished.name].finish(agent, finished, world)
+        events.append(Event(now, agent.name, "finished", finished.name, (details or "")))
         stop_current(agent)
     return events
 
@@ -396,11 +398,11 @@ if __name__ == "__main__":
     assert run(ben, Action("light")) == "the fire is already burning"
 
     # --- talk ---
+    # run() calls finish directly and Ana isn't talking back, so nobody gains anything
     assert run(ben, Action("talk", "Ana")) is None
-    assert ben.social == 9 and ana.social == 9
+    assert ben.social == 7 and ana.social == 7
     assert run(ben, Action("talk", "Ben")) == "can't talk to yourself"
     assert run(ben, Action("talk", "Zoran")) == "no one called Zoran"
-
     # --- garden ---
     assert run(ben, Action("take", "seeds", amount=2)) is None
     assert ben.carrying.count("seeds") == 2
@@ -471,5 +473,46 @@ if __name__ == "__main__":
     assert step(leo, keep_going, world, tick) == []      # sleeping quietly
     assert kinds(step(leo, Action("wake"), world, tick)) == ["started", "finished"]
     assert not leo.asleep
+
+        # --- talk: only counts if the other one talks back ---
+    world = create_world()
+    ana, ben = world.agents[0], world.agents[1]
+
+    # one-sided: Ana talks, Ben does nothing
+    assert kinds(step(ana, Action("talk", "Ben"), world, tick)) == ["started"]
+    for _ in range(18):                                  # 1 + 18 ticks = 570 s of 600
+        step(ana, keep_going, world, tick)
+    events = step(ana, keep_going, world, tick)
+    assert kinds(events) == ["finished"]
+    assert events[0].detail == "no answer"
+    assert ana.social == 7 and ben.social == 7           # nobody gained anything
+
+    # both sides: Ana starts, Ben joins 5 ticks later
+    step(ana, Action("talk", "Ben"), world, tick)        # Ana: 30 s
+    for _ in range(5):
+        step(ana, keep_going, world, tick)               # Ana: 180 s
+    assert kinds(step(ben, Action("talk", "Ana"), world, tick)) == ["started"]
+    for _ in range(13):
+        step(ana, keep_going, world, tick)               # Ana: 570 s
+        step(ben, keep_going, world, tick)
+    events = step(ana, keep_going, world, tick)          # Ana: 600 s, done
+    assert kinds(events) == ["finished"]
+    assert events[0].detail == "with Ben"
+    assert ana.social == 9 and ben.social == 9           # +2 each, once
+    assert ana.current is None and ben.current is None   # Ben's talk ended too
+    assert kinds(step(ben, keep_going, world, tick)) == ["waiting"]
+    assert ben.social == 9                               # no second reward
+
+    # --- sleepers are asked on the full clock hour ---
+    world = create_world()
+    mia = world.agents[4]
+    mia.asleep = True
+    for _ in range(3600 // tick):                        # one sim hour
+        world.clock.advance()
+    assert world.clock.now().hour == settings.SIM_START_HOUR + 1
+    assert world.clock.now().minute == 0
+    assert needs_decision(mia, world)
+    world.clock.advance()
+    assert not needs_decision(mia, world)   
 
     print("all action tests passed")

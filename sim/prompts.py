@@ -207,7 +207,7 @@ PERSONALITIES: dict[str, str] = {
 
 
 if __name__ == "__main__":
-    print(rules_text())
+    print(rules_text()) # prints the whole system prompt, without personalities 
     print()
     for name, text in PERSONALITIES.items():
         print(f"{name}: {text}\n")

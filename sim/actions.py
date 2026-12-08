@@ -94,6 +94,8 @@ def check_store(agent: Agent, action: Action, world: World) -> str | None:
         return "the storage is in the house"
     if action.target not in settings.STORAGE_ITEMS:
         return f"unknown item: {action.target}"
+    if action.amount < 1:
+        return "amount must be at least 1"
     if agent.carrying.count(action.target) == 0:
         return f"no {action.target} in hands"
     return None
@@ -108,6 +110,8 @@ def check_take(agent: Agent, action: Action, world: World) -> str | None:
         return "the storage is in the house"
     if action.target not in settings.STORAGE_ITEMS:
         return f"unknown item: {action.target}"
+    if action.amount < 1:
+        return "amount must be at least 1"
     if world.storage.count(action.target) == 0:
         return f"no {action.target} in storage"
     if agent.carrying.space() == 0:
@@ -447,6 +451,15 @@ if __name__ == "__main__":
     assert run(ben, Action("eat", "berries")) is None   # from storage
     assert ben.hunger == 2
     assert world.storage.count("berries") == 4
+
+    # --- store / take: a negative or zero amount must not create food out of nothing ---
+    ben.carrying.add("berries", 2)
+    assert run(ben, Action("store", "berries", amount=-5)) == "amount must be at least 1"
+    assert run(ben, Action("store", "berries", amount=0)) == "amount must be at least 1"
+    assert run(ben, Action("take", "berries", amount=-5)) == "amount must be at least 1"
+    assert run(ben, Action("take", "berries", amount=0)) == "amount must be at least 1"
+    assert ben.carrying.count("berries") == 2 and world.storage.count("berries") == 4   # nothing moved
+    ben.carrying.take("berries", 2)
 
     # --- fire ---
     assert run(ben, Action("add_wood", amount=5)) == "only 1 wood in hands"

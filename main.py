@@ -122,10 +122,11 @@ def main() -> None:
         print(f"\nStopped. Saved up to tick {saved_tick}; run again to continue from there.")
         return
     except ModelUnavailable as error: 
-        print(f"\nStopped. The model didn't answer for 10 minutes. Error: {type(error).__name__}: {error}. Saved up to tick {saved_tick}")
+        print(f"\nStopped. The model is unavailable. Error: {type(error).__name__}: {error}. Saved up to tick {saved_tick}")
+        return
     finally:
         conn.close()
-
+    
     show(world)
     print("\nFinished.", dict(counts))
 

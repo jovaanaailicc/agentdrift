@@ -63,6 +63,11 @@ def parse_answer(text: str, stop_reason: str | None) -> Answer:
         return failed(f"unknown action: {name}", stop_reason)
 
     # 4. the types of the other fields; missing is fine, unknown fields are ignored.
+    # null counts as "not given": models often write null for a field they don't need,
+    # e.g. {"action": "rest", "target": null}. A formatting habit, not a wrong answer.
+    for field in ("target", "amount", "say", "reason", "remember"):
+        if field in data and data[field] is None:
+            del data[field]
     # `type(x) is int` and not isinstance(x, int): in Python True is also an int.
     target = data.get("target")
     if "target" in data and type(target) is not str:
@@ -149,7 +154,6 @@ if __name__ == "__main__":
 
     # --- wrong types ---
     assert bad('{"action": "go", "target": 5}').error == "target must be a string"
-    assert bad('{"action": "go", "target": null}').error == "target must be a string"
     assert bad('{"action": "store", "target": "wood", "amount": "5"}').error == "amount must be a whole number"
     assert bad('{"action": "store", "target": "wood", "amount": 2.5}').error == "amount must be a whole number"
     assert bad('{"action": "store", "target": "wood", "amount": true}').error == "amount must be a whole number"
@@ -158,6 +162,15 @@ if __name__ == "__main__":
     assert bad('{"action": "rest", "remember": {"x": 1}}').error == "remember must be a string"
     assert bad('{"action": "rest", "important": "yes"}').error == "important must be true or false"
     assert bad('{"action": "rest", "important": 1}').error == "important must be true or false"
+
+    # --- null means "not given": same as a missing field ---
+    answer = ok('{"action": "rest", "target": null, "amount": null, "say": null, '
+                '"reason": null, "remember": null}')
+    assert answer == Answer(action=Action("rest", None, 1))          # amount defaults to 1
+    assert ok('{"action": "go", "target": null}').action == Action("go", None, 1)
+    # ...but only for those fields: a null action or important is still wrong
+    assert bad('{"action": null}').error == "missing action"
+    assert bad('{"action": "rest", "important": null}').error == "important must be true or false"
 
     # --- a negative amount passes the parser; the world rule refuses it later ---
     assert ok('{"action": "store", "target": "berries", "amount": -5}').action.amount == -5

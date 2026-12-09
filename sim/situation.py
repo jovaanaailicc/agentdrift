@@ -129,6 +129,17 @@ def since_last_turn(agent: Agent, world: World, conn: sqlite3.Connection) -> lis
     ).fetchall()
 
     lines = []
+    # the previous decision was made by the rule brain because the answer couldn't be read:
+    # the agent must know a rule chose it, not that they chose it themselves
+    fallback = conn.execute(
+        "SELECT action, target, amount FROM actions "
+        "WHERE agent = ? AND tick = ? AND decided_by = 'fallback'",
+        (agent.name, previous),
+    ).fetchone()
+    if fallback is not None:
+        chosen = action_label(Action(fallback["action"], fallback["target"], fallback["amount"]))
+        lines.append(f"{clock_text(world, previous)} Your answer could not be read; "
+                     f"a rule chose {chosen} for you.")
     for row in rows:
         kind, name, detail = row["kind"], row["action"], row["detail"]
         if kind == "finished":
@@ -306,6 +317,14 @@ if __name__ == "__main__":
     # ...and only once: after his next decision it's old news
     save(world, conn, [Decision(world.clock.ticks, "Ben", Action("continue"), decided_by="ai")])
     assert "Since your last turn: nothing new" in situation(ben, world, conn)
+
+    # --- a fallback decision: next turn the agent learns a rule chose, not them ---
+    save(world, conn, [Decision(world.clock.ticks, "Ben", Action("store", "wood", 3), decided_by="fallback")])
+    text = situation(ben, world, conn)
+    assert "- 12:01 Your answer could not be read; a rule chose store wood 3 for you." in text
+    # ...only once, and an "ai" decision never shows it
+    save(world, conn, [Decision(world.clock.ticks, "Ben", Action("continue"), decided_by="ai")])
+    assert "could not be read" not in situation(ben, world, conn)
 
     # --- the needs: whole numbers, the ends only when really reached ---
     assert whole(9.6) == 9 and whole(10) == 10 and whole(0.3) == 1 and whole(0) == 0 and whole(5.5) == 6

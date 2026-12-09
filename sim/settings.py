@@ -95,6 +95,11 @@ SAY_MAX_CHARS = 200                 # longer lines are cut to this many characte
 HEARD_WINDOW_SECONDS = 10 * 60      # an agent sees what was said to them in the last 10 sim minutes
 HEARD_MAX_LINES = 10                # ...but at most this many lines (the newest ones)
 
+# --- NOTEBOOK ---
+NOTE_MAX_CHARS = 250                # longer notes are cut to this many characters
+NOTES_RECENT = 10                   # an agent sees their newest this-many notes...
+NOTES_IMPORTANT = 10                # ...plus up to this many older important ones (the newest of them)
+
 # --- DISPLAY ---
 SHOW_EVERY_SECONDS = 60 * 60   # fast mode: redraw once per sim hour
 SHOW_PAUSE = 0.5            # fast mode: seconds to wait after each redraw, so you can watch

@@ -53,6 +53,13 @@ def clock_text(world: World, tick: int) -> str:
     return moment.strftime("%H:%M")
 
 
+def day_clock_text(world: World, tick: int) -> str:
+    # tick -> "Day 2 14:30": the day counted the same way as SimClock.day()
+    moment = world.clock.start_time + timedelta(seconds=tick * settings.TICK_SECONDS)
+    day = (moment.date() - world.clock.start_time.date()).days + 1
+    return f"Day {day} {moment.strftime('%H:%M')}"
+
+
 def items_text(storage: Storage) -> str:
     # "3 berries, 1 wood", or "empty". Item names stay exactly as the actions use them.
     parts = []
@@ -208,6 +215,22 @@ def who_is_here(agent: Agent, world: World) -> list[str]:
 def recently_heard(agent: Agent, world: World, conn: sqlite3.Connection) -> list[str]:
     heard = db.recent_heard(conn, agent.name, world.clock.ticks)
     return [f'{speaker} ({clock_text(world, tick)}): "{text}"' for speaker, tick, text in heard]
+
+
+# --- the notebook: its own prompt part, before the situation ---
+
+NOTEBOOK_EMPTY = "Your notebook is empty."   # never "": the API refuses an empty block
+
+
+def notebook_text(agent: Agent, world: World, conn: sqlite3.Connection) -> str:
+    """The agent's notebook, oldest first. Changes only when the agent writes a note,
+    so it is cached as its own prompt part."""
+    notes = db.notebook(conn, agent.name)
+    if not notes:
+        return NOTEBOOK_EMPTY
+    lines = [f"- {day_clock_text(world, tick)}: {text}" + (" [important]" if important else "")
+             for tick, text, important in notes]
+    return "YOUR NOTEBOOK (oldest first):\n" + "\n".join(lines)
 
 
 # --- the whole text ---
@@ -393,6 +416,22 @@ if __name__ == "__main__":
     assert "chop: stopped (collapsed)" in text
     assert "you collapsed from exhaustion and fell asleep" in text
     assert text.endswith(ASLEEP_QUESTION)
+
+    # --- the notebook: empty text, then notes with day and time, oldest first ---
+    world, conn = fresh()                                       # starts Day 1 12:00
+    ana, ben = world.agents[0], world.agents[1]
+    assert notebook_text(ana, world, conn) == NOTEBOOK_EMPTY
+    after_midnight = 13 * 3600 // tick                          # Day 2 01:00
+    save(world, conn, [Decision(0, "Ana", Action("rest"), "ai", remember="Storage has only seeds.",
+                                important=True)])
+    save(world, conn, [Decision(after_midnight, "Ana", Action("rest"), "ai",
+                                remember="Leo took the last berries.")])
+    text = notebook_text(ana, world, conn)
+    print(text, "\n")
+    assert text == ("YOUR NOTEBOOK (oldest first):\n"
+                    "- Day 1 12:00: Storage has only seeds. [important]\n"
+                    "- Day 2 01:00: Leo took the last berries.")
+    assert notebook_text(ben, world, conn) == NOTEBOOK_EMPTY    # Ana's notes are hers only
 
     # --- the biggest prompt possible ---
     # Every part at its largest at the same time. Some of these can't all happen in the

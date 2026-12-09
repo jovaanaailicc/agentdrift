@@ -151,7 +151,7 @@ def answer_format() -> str:
         f"- say: what you say out loud, one sentence, at most {settings.SAY_MAX_CHARS} characters; "
         "everyone awake at your place hears it. You can speak with any action, including continue.\n"
         "- reason: one short sentence, why.\n"
-        "- remember: a note for your notebook, if you want to write one.\n"
+        f"- remember: a note for your notebook, if you want to write one, at most {settings.NOTE_MAX_CHARS} characters.\n"
         "- important: true if this note should stay in view longer.\n"
         "Leave out the fields you don't need."
     )

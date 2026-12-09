@@ -16,6 +16,8 @@ class Decision:
     decided_by: str            # "rules", "ai" or "fallback"
     reason: str = ""
     say: str = ""              # a line spoken out loud this tick; "" = silent
+    remember: str = ""         
+    important: bool = False 
     call_cost: float = 0.0     # USD spent on model calls for this decision (retry included); 0 for rules
 
 if __name__ == "__main__":

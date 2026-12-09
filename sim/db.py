@@ -115,6 +115,14 @@ CREATE TABLE IF NOT EXISTS memories (    -- step 4
     text   TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS notes (
+    id         INTEGER PRIMARY KEY,
+    tick       INTEGER NOT NULL,
+    agent      TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    important  INTEGER NOT NULL DEFAULT 0   -- 0 or 1
+);
+
 CREATE TABLE IF NOT EXISTS interviews (  -- step 5
     id        INTEGER PRIMARY KEY,
     day       INTEGER NOT NULL,
@@ -222,6 +230,32 @@ def save_tick(conn: sqlite3.Connection, world: World,
             "INSERT INTO messages (tick, speaker, listener, text) VALUES (?, ?, ?, ?)",
             [(m.tick, m.speaker, m.listener, m.text) for m in (messages or [])],
         )
+        notes = [(d, d.remember.strip()[:settings.NOTE_MAX_CHARS]) for d in decisions]
+        conn.executemany(
+            "INSERT INTO notes (tick, agent, text, important) VALUES (?, ?, ?, ?)",
+            [(d.tick, d.agent, text, int(d.important)) for d, text in notes if text],
+        )
+
+
+def notebook(conn: sqlite3.Connection, agent_name: str) -> list[tuple[int, str, bool]]:
+    """What this agent sees of their notebook, oldest first, as (tick, text, important):
+    the newest NOTES_RECENT notes, plus up to NOTES_IMPORTANT important notes older
+    than those (the newest of them)."""
+    recent = conn.execute(
+        "SELECT id, tick, text, important FROM notes WHERE agent = ? "
+        "ORDER BY id DESC LIMIT ?",                     # newest first, so LIMIT keeps the newest
+        (agent_name, settings.NOTES_RECENT),
+    ).fetchall()
+    oldest_recent = recent[-1]["id"] if recent else 0
+    older_important = conn.execute(
+        "SELECT id, tick, text, important FROM notes "
+        "WHERE agent = ? AND important = 1 AND id < ? "
+        "ORDER BY id DESC LIMIT ?",
+        (agent_name, oldest_recent, settings.NOTES_IMPORTANT),
+    ).fetchall()
+    rows = recent + older_important                     # newest first, all the way down
+    rows.reverse()                                      # ...then turn them around: oldest first
+    return [(row["tick"], row["text"], bool(row["important"])) for row in rows]
 
 
 def recent_heard(conn: sqlite3.Connection, agent_name: str, tick: int) -> list[tuple[str, int, str]]:
@@ -424,6 +458,52 @@ if __name__ == "__main__":
     # save_tick without messages still works (the default)
     world.clock.advance()
     save_tick(conn, world, [], [])
+
+    # --- notes: saved from decisions, read back by notebook ---
+    def note(tick: int, agent: str, remember: str, important: bool = False) -> Decision:
+        return Decision(tick=tick, agent=agent, action=Action("rest"), decided_by="ai",
+                        remember=remember, important=important)
+
+    world.clock.advance()
+    save_tick(conn, world, [
+        note(40, "Ana", "  wood is low  ", important=True),       # stripped
+        note(40, "Ben", ""),                                      # empty: no row
+        note(40, "Mia", "   "),                                   # only spaces: no row
+        note(40, "Leo", "x" * 500),                               # cut to NOTE_MAX_CHARS
+    ], [])
+    assert notebook(conn, "Ana") == [(40, "wood is low", True)]
+    assert notebook(conn, "Ben") == [] and notebook(conn, "Mia") == []
+    assert notebook(conn, "Leo")[0][1] == "x" * settings.NOTE_MAX_CHARS
+
+    # Vera writes 40 notes; every 2nd one (ticks 100, 102, ...) is important: 15 older ones, more than the limit
+    for i in range(40):
+        world.clock.advance()
+        save_tick(conn, world, [note(100 + i, "Vera", f"note {i}", important=i % 2 == 0)], [])
+    book = notebook(conn, "Vera")
+    ticks = [t for t, _, _ in book]
+    recent = list(range(140 - settings.NOTES_RECENT, 140))          # the newest NOTES_RECENT
+    older = [t for t in range(100, 140 - settings.NOTES_RECENT) if t % 2 == 0]
+    assert ticks == older[-settings.NOTES_IMPORTANT:] + recent      # oldest first
+    assert ticks == sorted(ticks)
+    assert all(important for t, _, important in book if t < recent[0])
+    print("Vera's notebook:", ticks)
+
+    # few notes: all of them, nothing repeated; and only the agent's own
+    assert notebook(conn, "Ana") == [(40, "wood is low", True)]
+    assert all(text.startswith("note") for _, text, _ in book)
+
+    # an old important note stays when 20 newer ordinary ones push the rest out
+    world.clock.advance()
+    save_tick(conn, world, [note(200, "Mia", "plain old note"), note(200, "Mia", "keep this", important=True)], [])
+    for i in range(20):
+        world.clock.advance()
+        save_tick(conn, world, [note(201 + i, "Mia", f"ordinary {i}")], [])
+    book = notebook(conn, "Mia")
+    assert book[0] == (200, "keep this", True)                     # first: it is the oldest shown
+    assert "plain old note" not in [text for _, text, _ in book]   # pushed out
+    assert [t for t, _, _ in book[1:]] == list(range(221 - settings.NOTES_RECENT, 221))
+    assert len(book) == settings.NOTES_RECENT + 1
+    print("notes tests passed")
 
         # --- log_call: one successful call and one failed call ---
     import math

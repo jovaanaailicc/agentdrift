@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from sim import settings
 
 SECONDS_PER_DAY = 60 * 60 * 24
-TIME_FORMAT = "%Y-%m-%d %H:%M:%S"   # 2026-12-09 08:06:00, used everywhere a time is shown or saved
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"   # 2026-12-09 08:06:00, for saved times and times shown without a day number
 
 class SimClock:
     ticks: int
@@ -34,7 +34,7 @@ class SimClock:
         return self.seconds() >= settings.SIM_DAYS * SECONDS_PER_DAY
 
     def __str__(self) -> str:
-        return f"Day {self.day()}, {self.now().strftime(TIME_FORMAT)}"
+        return f"Day {self.day()}, {self.now().strftime('%H:%M:%S')}"   # the day number already says the date
 
 if __name__ == "__main__":
     clock = SimClock()

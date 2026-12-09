@@ -57,8 +57,8 @@ def _blocks(parts: list[str], cache_last: bool) -> list[dict]:
 
 def _question(system: list[str], prompt: list[str]) -> dict:
     """The system and messages arguments, the same for a real call and for count_tokens.
-    Breakpoints: after the rules (shared by all agents), after the personality, after the summary.
-    At most 3; the API allows 4."""
+    Breakpoints: after the rules (shared by all agents), after the personality, after the summary,
+    after the notebook. At most 4, exactly the API maximum; the situation (last) never gets one."""
     return {
         "system": _blocks(system, cache_last=True),
         "messages": [{"role": "user", "content": _blocks(prompt, cache_last=False)}],
@@ -66,7 +66,7 @@ def _question(system: list[str], prompt: list[str]) -> dict:
 
 # system and prompt arent in reply because a failed answer still needs to be logged, and for that needs to know the context of the question
 def ask(system: list[str], prompt: list[str], max_token: int | None = None) -> Reply:
-    """Send the question to LLM with system [rules, personality] and prompt [summary, situation]
+    """Send the question to LLM with system [rules, personality] and prompt [summary, notebook, situation]
     and get one answer in return"""
     if max_token is None:
         max_token = settings.LLM_MAX_TOKENS      # read the setting at call time
@@ -170,6 +170,13 @@ if __name__ == "__main__":
     assert "cache_control" in content[0] and "cache_control" not in content[1]  # 3; situation never cached
     q = _question(["RULES", "PERSONALITY"], ["", "SITUATION"])                  # no summary yet
     assert q["messages"][0]["content"] == [{"type": "text", "text": "SITUATION"}]
+    # all 4 parts: exactly 4 breakpoints, the API maximum; the notebook gets the 4th
+    q = _question(["RULES", "PERSONALITY"], ["SUMMARY", "NOTEBOOK", "SITUATION"])
+    content = q["messages"][0]["content"]
+    blocks = q["system"] + content
+    assert sum("cache_control" in b for b in blocks) == 4
+    assert [b["text"] for b in content] == ["SUMMARY", "NOTEBOOK", "SITUATION"]
+    assert "cache_control" in content[1] and "cache_control" not in content[2]
     print("block tests passed")
 
     # --- 2. a real call: answered and saved ---
@@ -256,7 +263,7 @@ if __name__ == "__main__":
     # --- 6. the full prompt for one agent: a few real calls, measured (costs ~1-2 cents) ---
     # Call 1 writes the cache (rules + personality), calls 2 and 3 should read it.
     from sim.answer import parse_answer
-    from sim.situation import situation
+    from sim.situation import notebook_text, situation
     from sim.world import create_world
 
     world = create_world()
@@ -266,7 +273,7 @@ if __name__ == "__main__":
     full = Request(
         purpose="test", agent=ana.name, tick=world.clock.ticks,
         system=[rules_text(), PERSONALITIES[ana.name]],
-        prompt=["", situation(ana, world, conn)],               # no summary yet (comes in 4.9)
+        prompt=["", notebook_text(ana, world, conn), situation(ana, world, conn)],   # no summary yet (comes in 4.9)
     )
     print(f"\neffort: {settings.LLM_EFFORT}, full prompt: "
           f"{count_tokens(full.system, full.prompt)} tokens "

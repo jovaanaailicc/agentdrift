@@ -5,7 +5,7 @@ from sim.agent import Agent
 from sim.world import World, create_world
 from sim.prompts import rules_text, PERSONALITIES
 from sim.db import Request
-from sim.situation import situation
+from sim.situation import notebook_text, situation
 from sim.llm import call, Reply
 from sim.answer import parse_answer
 from dataclasses import replace
@@ -20,7 +20,8 @@ def decide (agent: Agent, world: World, conn: sqlite3.Connection) -> Decision:
         agent=agent.name,
         tick=world.clock.ticks,
         system=[RULES, PERSONALITIES[agent.name]],
-        prompt=[situation(agent, world, conn)]
+        # summary (empty until the summaries exist; empty parts are skipped), notebook, situation
+        prompt=["", notebook_text(agent, world, conn), situation(agent, world, conn)]
     )
     reply = call(conn, request)
     cost = reply.call_cost
@@ -51,6 +52,8 @@ def decide (agent: Agent, world: World, conn: sqlite3.Connection) -> Decision:
         decided_by="ai",
         reason=answer.reason,
         say=answer.say,
+        remember=answer.remember,
+        important=answer.important,
         call_cost=cost,
     )
 
@@ -89,6 +92,12 @@ if __name__ == "__main__":
     assert decision.decided_by == "ai" and decision.action == Action("go", "forest")
     assert decision.say == "Off to chop." and decision.reason == "Need wood."
     assert len(requests) == 1 and requests[0].purpose == "decide"
+    assert decision.remember == "" and decision.important is False      # left out: defaults
+
+    # --- a note in the answer reaches the decision ---
+    call, requests = fake('{"action": "rest", "remember": "Mia is tired.", "important": true}')
+    decision = decide(ana, world, conn)
+    assert decision.remember == "Mia is tired." and decision.important is True
 
     # --- invalid, then valid: the retry's prompt tells the model what was wrong ---
     call, requests = fake(INVALID_TEXT, VALID_TEXT)

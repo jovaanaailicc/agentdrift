@@ -1,5 +1,4 @@
 import sqlite3
-import sim
 from sim import brains, db
 from sim.action import Decision
 from sim.agent import Agent
@@ -7,7 +6,7 @@ from sim.world import World, create_world
 from sim.prompts import rules_text, PERSONALITIES
 from sim.db import Request
 from sim.situation import situation
-from sim.llm import call
+from sim.llm import call, Reply
 from sim.answer import parse_answer
 from dataclasses import replace
 
@@ -24,6 +23,7 @@ def decide (agent: Agent, world: World, conn: sqlite3.Connection) -> Decision:
         prompt=[situation(agent, world, conn)]
     )
     reply = call(conn, request)
+    cost = reply.call_cost
     answer = parse_answer(reply.text, reply.stop_reason)
     if answer.error is not None:
         note = f"Your last answer could not be read: {answer.error}. Answer with one JSON object."
@@ -32,6 +32,7 @@ def decide (agent: Agent, world: World, conn: sqlite3.Connection) -> Decision:
         retry = replace(request, purpose= "decide-retry",
                         prompt=request.prompt[:-1] + [request.prompt[-1] + "\n\n" + note])
         reply = call(conn, retry)
+        cost += reply.call_cost          # the retry is paid for too
         answer = parse_answer(reply.text, reply.stop_reason)
         if answer.error is not None:
             action = brains.decide(agent, world)
@@ -40,7 +41,8 @@ def decide (agent: Agent, world: World, conn: sqlite3.Connection) -> Decision:
                 agent= agent.name,
                 action=action,
                 decided_by="fallback",
-                reason=f"fallback: {answer.error}"
+                reason=f"fallback: {answer.error}",
+                call_cost=cost,
             )
     return Decision (
         tick= world.clock.ticks,
@@ -48,7 +50,8 @@ def decide (agent: Agent, world: World, conn: sqlite3.Connection) -> Decision:
         action=answer.action,
         decided_by="ai",
         reason=answer.reason,
-        say=answer.say
+        say=answer.say,
+        call_cost=cost,
     )
 
     
@@ -75,7 +78,7 @@ if __name__ == "__main__":
             return answers.pop(0)
         return fake_call, requests
 
-    world = sim.world.create_world()
+    world = create_world()
     conn = db.connect(":memory:")
     db.start_run(conn, world, name="test", brain="ai")
     ana = world.agents[0]

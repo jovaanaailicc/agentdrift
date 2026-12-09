@@ -146,7 +146,7 @@ def answer_format() -> str:
         '{"action": "...", "target": "...", "amount": 1, "say": "...", '
         '"reason": "...", "remember": "...", "important": false}\n'
         "- action: one action name from the list.\n"
-        "- target: the place, item or person, if the action needs one.\n"
+        "- target: the place or item if the action needs one.\n"
         "- amount: for store, take and add_wood.\n"
         f"- say: what you say out loud, one sentence, at most {settings.SAY_MAX_CHARS} characters; "
         "everyone awake at your place hears it. You can speak with any action, including continue.\n"

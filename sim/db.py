@@ -2,6 +2,13 @@
 
 Every tick is saved in one transaction, so after a crash the database always ends
 at the last complete tick, and load_world() continues from exactly there.
+
+How ticks are numbered: a tick is the step from clock tick N to N+1.
+- world_state / agent_state rows are snapshots taken AFTER the step, so they get N+1
+  ("the world as it is at tick N+1"). Tick 0 is the starting state.
+- actions / events / messages / llm_calls happen DURING the step, so they get N
+  (the time they started). So the last saved snapshot is always one higher than
+  the last action: snapshot 24 is the result of the actions at tick 23.
 """
 import json
 import sqlite3
@@ -13,7 +20,7 @@ from sim import settings
 from sim.action import Action, Decision
 from sim.actions import Event, Message
 from sim.agent import Agent
-from sim.clock import SimClock
+from sim.clock import TIME_FORMAT, SimClock
 from sim.map import WorldMap
 from sim.prompts import PERSONALITIES
 from sim.resources import Bush, GardenPlot, Hearth, PlotState, Storage
@@ -29,8 +36,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_info (
     name        TEXT NOT NULL,
     brain       TEXT NOT NULL,      -- "rules" or "ai"
-    start_time  TEXT NOT NULL,      -- sim clock start, ISO format
-    created_at  TEXT NOT NULL,
+    start_time  TEXT NOT NULL,      -- sim clock start, "2026-12-09 08:00:00"
+    created_at  TEXT NOT NULL,      -- real time the run was made, same format
     settings    TEXT NOT NULL       -- JSON copy of all settings used
 );
 
@@ -159,7 +166,7 @@ def start_run(conn: sqlite3.Connection, world: World, name: str, brain: str) -> 
     with conn:
         conn.execute(
             "INSERT INTO run_info (name, brain, start_time, created_at, settings) VALUES (?, ?, ?, ?, ?)",
-            (name, brain, world.clock.start_time.isoformat(), datetime.now().isoformat(), settings_as_json()),
+            (name, brain, world.clock.start_time.strftime(TIME_FORMAT), datetime.now().strftime(TIME_FORMAT), settings_as_json()),
         )
         conn.executemany(
             "INSERT INTO agents (name, age, personality) VALUES (?, ?, ?)",
@@ -178,7 +185,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
         conn.execute(
             "INSERT INTO world_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                tick, world.clock.now().strftime("%Y-%m-%d %H:%M:%S"), world.clock.day(),
+                tick, world.clock.now().strftime(TIME_FORMAT), world.clock.day(),
                 hearth.wood, int(hearth.burning), hearth.burn,
                 json.dumps(world.storage.items),
                 json.dumps({name: {"berries": b.berries, "growth": b.growth}
@@ -231,6 +238,11 @@ def recent_heard(conn: sqlite3.Connection, agent_name: str, tick: int) -> list[t
     return [(row["speaker"], row["tick"], row["text"]) for row in rows]
 
 
+def run_cost(conn: sqlite3.Connection) -> float:
+    """What every model call of this run has cost so far, in USD (failed calls count 0)."""
+    return conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls").fetchone()[0]
+
+
 def load_world(conn: sqlite3.Connection) -> World | None:
     """Rebuild the world from the last saved tick, or None if nothing is saved yet."""
     row = conn.execute("SELECT * FROM world_state ORDER BY tick DESC LIMIT 1").fetchone()
@@ -240,7 +252,7 @@ def load_world(conn: sqlite3.Connection) -> World | None:
     run = conn.execute("SELECT * FROM run_info").fetchone()
 
     clock = SimClock()
-    clock.start_time = datetime.fromisoformat(run["start_time"])
+    clock.start_time = datetime.fromisoformat(run["start_time"])   # reads old "T" rows too
     clock.ticks = tick
 
     bushes = {

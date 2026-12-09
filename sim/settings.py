@@ -100,7 +100,7 @@ SHOW_EVERY_SECONDS = 60 * 60   # fast mode: redraw once per sim hour
 SHOW_PAUSE = 0.5            # fast mode: seconds to wait after each redraw, so you can watch
 
 # --- RUN ---
-BRAIN = "rules"               # "rules" now; "ai" from step 4
+BRAIN = "ai"               # "rules" now; "ai" from step 4
 RUNS_DIR = "runs"
 
 LLM_MODEL = "claude-haiku-5-5"

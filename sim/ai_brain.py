@@ -1,9 +1,9 @@
 import sqlite3
-from sim import brains
+import sim
+from sim import brains, db
 from sim.action import Decision
 from sim.agent import Agent
-from sim import world, db
-from sim.world import World
+from sim.world import World, create_world
 from sim.prompts import rules_text, PERSONALITIES
 from sim.db import Request
 from sim.situation import situation
@@ -75,7 +75,7 @@ if __name__ == "__main__":
             return answers.pop(0)
         return fake_call, requests
 
-    world = world.create_world()
+    world = sim.world.create_world()
     conn = db.connect(":memory:")
     db.start_run(conn, world, name="test", brain="ai")
     ana = world.agents[0]

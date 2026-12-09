@@ -178,7 +178,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
         conn.execute(
             "INSERT INTO world_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                tick, world.clock.now().isoformat(), world.clock.day(),
+                tick, world.clock.now().strftime("%Y-%m-%d %H:%M:%S"), world.clock.day(),
                 hearth.wood, int(hearth.burning), hearth.burn,
                 json.dumps(world.storage.items),
                 json.dumps({name: {"berries": b.berries, "growth": b.growth}

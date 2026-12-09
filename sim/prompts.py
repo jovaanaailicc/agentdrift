@@ -107,7 +107,7 @@ def actions() -> str:
         ("chop", "forest", duration(s.CHOP_SECONDS), f"{s.CHOP_WOOD} wood into your hands"),
         ("add_wood <amount>", "house", duration(s.ADD_WOOD_SECONDS), "wood from your hands into the hearth"),
         ("light", "house", duration(s.LIGHT_SECONDS), "the fire burns"),
-        ("talk <name>", "same place as that person, who is awake", duration(s.TALK_SECONDS), "a conversation (see below)"),
+        ("talk", "with someone else awake at your place", duration(s.TALK_SECONDS), "you join the conversation here (see below)"),
         ("rest", "anywhere", duration(s.REST_SECONDS), f"energy +{s.REST_ENERGY}"),
         ("sleep", "anywhere, any time", "until you wake up", "you sleep"),
         ("wake", "while asleep", "at once", "you are awake"),
@@ -123,7 +123,10 @@ def mechanics() -> str:
         "- Answering anything other than continue stops what you are doing, and a stopped action "
         "gives nothing. This is true even if the new choice turns out to be impossible. "
         "A stopped walk leaves you where you started.\n"
-        "- A conversation counts only if the other person also chooses to talk with you.\n"
+        "- Choosing the action you are already doing counts as continue.\n"
+        "- Everyone at your place who is doing talk is in one conversation. It ends when the first of "
+        "their talks finishes, and then everyone in it gets the social bonus. If nobody else "
+        "is talking with you by then, you get nothing.\n"
         "- Speaking does not stop what you are doing and gives no social bonus by itself; "
         "only a conversation does."
     )
@@ -146,7 +149,7 @@ def answer_format() -> str:
         "- target: the place, item or person, if the action needs one.\n"
         "- amount: for store, take and add_wood.\n"
         f"- say: what you say out loud, one sentence, at most {settings.SAY_MAX_CHARS} characters; "
-        "everyone awake at your place hears it.\n"
+        "everyone awake at your place hears it. You can speak with any action, including continue.\n"
         "- reason: one short sentence, why.\n"
         "- remember: a note for your notebook, if you want to write one.\n"
         "- important: true if this note should stay in view longer.\n"

@@ -102,9 +102,8 @@ def decide(agent: Agent, world: World) -> Action:
 
     # 9. lonely and someone is here: talk
     if agent.social <= LONELY:
-        other = someone_to_talk_to(agent, world)
-        if other is not None:
-            return Action("talk", other.name)
+        if someone_to_talk_to(agent, world) is not None:
+            return Action("talk")
 
     # 10. garden: harvest what's ready, plant seeds in empty plots
     if first_plot(world, PlotState.READY) is not None and agent.carrying.space() > 0:
@@ -184,10 +183,10 @@ if __name__ == "__main__":
     for other in world.agents[2:]:
         other.place = "forest"                        # only Ana is here with Ben
     ben.social = LONELY
-    assert decide(ben, world) == Action("talk", "Ana")   # alive: Ben talks to her
+    assert decide(ben, world) == Action("talk")          # alive: Ben talks
     ana.dead = True
     action = decide(ben, world)
     print("lonely Ben next to dead Ana decides:", action)
-    assert action != Action("talk", "Ana")
+    assert action != Action("talk")
 
     print("all brain tests passed")

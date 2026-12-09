@@ -204,31 +204,37 @@ def finish_light(agent: Agent, action: Action, world: World) -> None:
 
 # --- people ---
 
+def others_here(agent: Agent, world: World) -> list[Agent]:
+    # everyone else awake and alive at the agent's place
+    return [other for other in world.agents
+            if other is not agent and other.place == agent.place and not other.asleep and not other.dead]
+
+
+def conversation(agent: Agent, world: World) -> list[Agent]:
+    # the others in the agent's conversation: everyone here who is doing talk
+    return [other for other in others_here(agent, world)
+            if other.current is not None and other.current.name == "talk"]
+
+
 def check_talk(agent: Agent, action: Action, world: World) -> str | None:
-    other = find_agent(world, action.target)
-    if other is None:
-        return f"no one called {action.target}"
-    if other is agent:
-        return "can't talk to yourself"
-    if other.place != agent.place:
-        return f"{other.name} is not here"
-    if other.dead:
-        return f"{other.name} is dead"
-    if other.asleep:
-        return f"{other.name} is asleep"
+    # talk has no target: it means "I join the conversation here"
+    if not others_here(agent, world):
+        return "nobody here to talk to"
     return None
 
 
 def finish_talk(agent: Agent, action: Action, world: World) -> str | None:
-    other = find_agent(world, action.target)
-    # the other agent may have left or fallen asleep in the meantime
-    # checks that the other agent is talking to him also
-    if other is not None and other.place == agent.place and not other.asleep and other.current is not None and other.current.name == "talk" and other.current.target == agent.name:
-        agent.talked()
+    # the first talk to finish ends the conversation for everyone in it;
+    # each member gains social once. Alone at the end = "no answer".
+    # step() logs a "finished" event for the other members.
+    members = conversation(agent, world)
+    if not members:
+        return "no answer"
+    agent.talked()
+    for other in members:
         stop_current(other)
         other.talked()
-        return f"with {other.name}"
-    return "no answer"
+    return "with " + ", ".join(other.name for other in members)
 
 # --- rest and sleep ---
 
@@ -378,8 +384,12 @@ def step(agent: Agent, decision: Action, world: World, seconds: int) -> list[Eve
     now = world.clock.seconds()
     events: list[Event] = []
 
-    if decision.name != CONTINUE:
-        # Choosing anything other than "continue" stops the current action,
+    # Choosing exactly the action already in progress (same name, target and
+    # amount) counts as "continue": nothing is cancelled and progress stays.
+    if decision.name == "talk":
+        decision = Action("talk")   # talk takes no target; one given by mistake is ignored
+    if decision.name != CONTINUE and decision != agent.current:
+        # Choosing anything else stops the current action,
         # even if the new choice turns out to be impossible.
         if agent.current is not None:
             events.append(Event(now, agent.name, "cancelled", agent.current.name,
@@ -402,11 +412,15 @@ def step(agent: Agent, decision: Action, world: World, seconds: int) -> list[Eve
     agent.progress += seconds
     if agent.progress >= agent.duration:
         finished = agent.current
+        # the conversation, taken before finish_talk ends it for everyone
+        members = conversation(agent, world) if finished.name == "talk" else []
         details = RULES[finished.name].finish(agent, finished, world)
         events.append(Event(now, agent.name, "finished", finished.name, (details or "")))
-        if finished.name == "talk" and details == f"with {finished.target}":
-            # the other side's talk ended too (finish_talk stopped it): log it for them as well
-            events.append(Event(now, finished.target, "finished", "talk", f"with {agent.name}"))
+        # the other members' talks ended too (finish_talk stopped them): one event each
+        group = [agent] + members
+        for other in members:
+            names = ", ".join(member.name for member in group if member is not other)
+            events.append(Event(now, other.name, "finished", "talk", f"with {names}"))
         stop_current(agent)
     return events
 
@@ -469,10 +483,17 @@ if __name__ == "__main__":
 
     # --- talk ---
     # run() calls finish directly and Ana isn't talking back, so nobody gains anything
-    assert run(ben, Action("talk", "Ana")) is None
+    here = ben.place
+    for other in world.agents:
+        other.place = "forest"
+    ben.place = here
+    assert run(ben, Action("talk")) == "nobody here to talk to"
+    ana.place = here
+    ana.asleep = True
+    assert run(ben, Action("talk")) == "nobody here to talk to"   # asleep doesn't count
+    ana.asleep = False
+    assert run(ben, Action("talk")) is None
     assert ben.social == 7 and ana.social == 7
-    assert run(ben, Action("talk", "Ben")) == "can't talk to yourself"
-    assert run(ben, Action("talk", "Zoran")) == "no one called Zoran"
     # --- garden ---
     assert run(ben, Action("take", "seeds", amount=2)) is None
     assert ben.carrying.count("seeds") == 2
@@ -544,12 +565,15 @@ if __name__ == "__main__":
     assert kinds(step(leo, Action("wake"), world, tick)) == ["started", "finished"]
     assert not leo.asleep
 
-        # --- talk: only counts if the other one talks back ---
+    # --- talk: only counts if someone else here talks too ---
     world = create_world()
-    ana, ben = world.agents[0], world.agents[1]
+    ana, ben, vera, leo, mia = world.agents
+    for agent in world.agents:
+        agent.place = "forest"
+    ana.place = ben.place = "house"
 
     # one-sided: Ana talks, Ben does nothing
-    assert kinds(step(ana, Action("talk", "Ben"), world, tick)) == ["started"]
+    assert kinds(step(ana, Action("talk"), world, tick)) == ["started"]
     for _ in range(18):                                  # 1 + 18 ticks = 570 s of 600
         step(ana, keep_going, world, tick)
     events = step(ana, keep_going, world, tick)
@@ -558,10 +582,10 @@ if __name__ == "__main__":
     assert ana.social == 7 and ben.social == 7           # nobody gained anything
 
     # both sides: Ana starts, Ben joins 5 ticks later
-    step(ana, Action("talk", "Ben"), world, tick)        # Ana: 30 s
+    step(ana, Action("talk"), world, tick)               # Ana: 30 s
     for _ in range(5):
         step(ana, keep_going, world, tick)               # Ana: 180 s
-    assert kinds(step(ben, Action("talk", "Ana"), world, tick)) == ["started"]
+    assert kinds(step(ben, Action("talk"), world, tick)) == ["started"]
     for _ in range(13):
         step(ana, keep_going, world, tick)               # Ana: 570 s
         step(ben, keep_going, world, tick)
@@ -573,6 +597,39 @@ if __name__ == "__main__":
     assert ana.current is None and ben.current is None   # Ben's talk ended too
     assert kinds(step(ben, keep_going, world, tick)) == ["waiting"]
     assert ben.social == 9                               # no second reward
+
+    # a group: Ana, Ben and Vera talk at the house; Leo is there but only resting
+    vera.place = leo.place = "house"
+    for agent in world.agents:
+        agent.social = 5
+    step(ana, Action("talk"), world, tick)               # Ana is first: she finishes first
+    step(ben, Action("talk"), world, tick)
+    step(vera, Action("talk", "Ana"), world, tick)       # a target by mistake is ignored
+    assert vera.current == Action("talk")
+    step(leo, Action("rest"), world, tick)
+    for _ in range(18):
+        step(ana, keep_going, world, tick)
+    events = step(ana, keep_going, world, tick)
+    assert [(event.agent, event.kind, event.detail) for event in events] == [
+        ("Ana", "finished", "with Ben, Vera"),
+        ("Ben", "finished", "with Ana, Vera"),
+        ("Vera", "finished", "with Ana, Ben"),
+    ]
+    assert (ana.social, ben.social, vera.social) == (7, 7, 7)     # +2 each, once
+    assert leo.social == 5 and leo.current == Action("rest")       # not in the conversation
+    assert ana.current is None and ben.current is None and vera.current is None
+
+    # --- choosing the action already in progress = continue ---
+    world = create_world()
+    ana, ben, vera, leo, mia = world.agents
+    ana.place = vera.place = leo.place = "house"
+    step(leo, Action("talk"), world, tick)               # Leo: 30 s
+    events = step(leo, Action("talk"), world, tick)
+    assert "cancelled" not in kinds(events) and "started" not in kinds(events)
+    assert leo.current == Action("talk") and leo.progress == 60
+    events = step(leo, Action("rest"), world, tick)      # something else still cancels
+    assert kinds(events) == ["cancelled", "started"]
+    assert leo.current == Action("rest") and leo.progress == tick
 
     # --- sleepers are asked on the full clock hour ---
     world = create_world()
@@ -613,10 +670,12 @@ if __name__ == "__main__":
     assert leo.asleep and leo.current is None
     assert body_rules(leo, world) == []                  # asleep now: no second collapse
 
-    # --- talking to the dead ---
+    # --- the dead don't count as company ---
     ana = world.agents[0]
-    ana.place = "forest"
-    assert check(ana, Action("talk", "Ben"), world) == "Ben is dead"
+    for agent in world.agents:
+        agent.place = "house"
+    ana.place = ben.place = "forest"                     # Ben died in the forest
+    assert check(ana, Action("talk"), world) == "nobody here to talk to"
 
     # === speak: lines heard by everyone awake at the same place ===
     world = create_world()

@@ -30,7 +30,7 @@ DOING = {
     "chop":     "is chopping wood",
     "add_wood": "is adding wood to the fire",
     "light":    "is lighting the fire",
-    "talk":     "is talking to {target}",
+    "talk":     "is talking",
     "rest":     "is resting",
 }
 
@@ -189,8 +189,6 @@ def describe_other(other: Agent, agent: Agent) -> str:
         doing = "is asleep"
     elif other.current is None:
         doing = "is doing nothing"
-    elif other.current.name == "talk" and other.current.target == agent.name:
-        doing = "is talking to you"
     else:
         doing = DOING[other.current.name].format(target=other.current.target)
 
@@ -345,11 +343,11 @@ if __name__ == "__main__":
     assert "- Mia is dead\n" in text              # nothing else about the dead
     assert "- Leo is doing nothing and looks exhausted" in text
 
-    # --- Ana doing talk(Ben): Ben's text says she's talking to him ---
-    step(ana, Action("talk", "Ben"), world, tick)
-    assert "- Ana is talking to you" in situation(ben, world, conn)
-    assert "Ana is talking to Ben" in situation(leo, world, conn)
-    assert "Doing: talk Ben, 0 of 10 min done." in situation(ana, world, conn)
+    # --- Ana doing talk: everyone here sees that she's talking ---
+    step(ana, Action("talk"), world, tick)
+    assert "- Ana is talking" in situation(ben, world, conn)
+    assert "Ana is talking" in situation(leo, world, conn)
+    assert "Doing: talk, 0 of 10 min done." in situation(ana, world, conn)
 
     # --- the other side of a finished conversation sees that it ended ---
     save(world, conn, events=[Event(world.clock.seconds(), "Ben", "finished", "talk", "with Ana")])

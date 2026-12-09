@@ -232,9 +232,13 @@ def notebook_text(agent: Agent, world: World, conn: sqlite3.Connection) -> str:
     notes = db.notebook(conn, agent.name)
     if not notes:
         return NOTEBOOK_EMPTY
-    lines = [f"- {day_clock_text(world, tick)}: {text}" + (" [important]" if important else "")
-             for tick, text, important in notes]
-    return "YOUR NOTEBOOK (oldest first):\n" + "\n".join(lines)
+    return "YOUR NOTEBOOK (oldest first):\n" + note_lines(world, notes)
+
+
+def note_lines(world: World, notes: list[tuple[int, str, bool]]) -> str:
+    # (tick, text, important) notes -> "- Day 1 14:30: text [important]", one per line
+    return "\n".join(f"- {day_clock_text(world, tick)}: {text}" + (" [important]" if important else "")
+                     for tick, text, important in notes)
 
 
 # --- the whole text ---

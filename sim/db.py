@@ -115,9 +115,9 @@ CREATE TABLE IF NOT EXISTS messages (    -- one row per line said
     text      TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS memories (    -- step 4
+CREATE TABLE IF NOT EXISTS memories (    -- kind "summary": rewritten by each agent at midnight
     id     INTEGER PRIMARY KEY,
-    tick   INTEGER NOT NULL,
+    tick   INTEGER NOT NULL,             -- the midnight tick it was written at
     agent  TEXT NOT NULL,
     kind   TEXT NOT NULL,                -- "day" or "summary"
     text   TEXT NOT NULL
@@ -211,8 +211,10 @@ def start_run(conn: sqlite3.Connection, world: World, name: str, brain: str) -> 
 
 def save_tick(conn: sqlite3.Connection, world: World,
               decisions: list[Decision], events: list[Event],
-              messages: list[Message] | None = None) -> None:
-    """Save the state after a tick plus what happened during it. All or nothing."""
+              messages: list[Message] | None = None,
+              summaries: list[tuple[str, str]] | None = None) -> None:
+    """Save the state after a tick plus what happened during it. All or nothing.
+    summaries: (agent, text) pairs written at midnight, at the start of this step."""
     tick = world.clock.ticks
     hearth = world.hearth
     with conn:   # one transaction: commits at the end, rolls back on any error
@@ -256,6 +258,10 @@ def save_tick(conn: sqlite3.Connection, world: World,
             "INSERT INTO messages (tick, speaker, listeners, text) VALUES (?, ?, ?, ?)",
             [(m.tick, m.speaker, json.dumps(m.listeners), m.text) for m in (messages or [])],
         )
+        conn.executemany(
+            "INSERT INTO memories (tick, agent, kind, text) VALUES (?, ?, 'summary', ?)",
+            [(tick - 1, agent, text) for agent, text in (summaries or [])],   # written during step N
+        )
         notes = [(d, d.remember.strip()[:settings.NOTE_MAX_CHARS]) for d in decisions]
         conn.executemany(
             "INSERT INTO notes (tick, agent, text, important) VALUES (?, ?, ?, ?)",
@@ -282,6 +288,28 @@ def notebook(conn: sqlite3.Connection, agent_name: str) -> list[tuple[int, str, 
     rows = recent + older_important                     # newest first, all the way down
     rows.reverse()                                      # ...then turn them around: oldest first
     return [(row["tick"], row["text"], bool(row["important"])) for row in rows]
+
+
+def notes_between(conn: sqlite3.Connection, agent_name: str,
+                  from_tick: int, to_tick: int) -> list[tuple[int, str, bool]]:
+    """All of this agent's notes with from_tick <= tick <= to_tick, oldest first,
+    as (tick, text, important). No limit: the midnight summary reads the whole day."""
+    rows = conn.execute(
+        "SELECT tick, text, important FROM notes "
+        "WHERE agent = ? AND tick >= ? AND tick <= ? ORDER BY id",
+        (agent_name, from_tick, to_tick),
+    ).fetchall()
+    return [(row["tick"], row["text"], bool(row["important"])) for row in rows]
+
+
+def latest_summary(conn: sqlite3.Connection, agent_name: str) -> str:
+    """The agent's newest midnight summary, or "" before the first midnight."""
+    row = conn.execute(
+        "SELECT text FROM memories WHERE agent = ? AND kind = 'summary' "
+        "ORDER BY id DESC LIMIT 1",
+        (agent_name,),
+    ).fetchone()
+    return row["text"] if row else ""
 
 
 def recent_heard(conn: sqlite3.Connection, agent_name: str, tick: int) -> list[tuple[str, int, str]]:

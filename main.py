@@ -17,15 +17,21 @@ from sim.clock import TIME_FORMAT
 from sim.llm import ModelUnavailable
 
 
-def tick(world: World, conn: sqlite3.Connection) -> tuple[list[Decision], list[Event], list[Message], float]:
+def tick(world: World, conn: sqlite3.Connection
+         ) -> tuple[list[Decision], list[Event], list[Message], list[tuple[str, str]], float]:
     # Advance the whole world by one tick. Returns the decisions made, what happened, what was said,
-    # and what the model calls cost.
+    # the midnight summaries (agent, text), and what the model calls cost.
     seconds = settings.TICK_SECONDS
     now = world.clock.ticks
     decisions: list[Decision] = []
     events: list[Event] = []
     messages: list[Message] = []
     sum_tick = 0.0                      # cost of all agents' model calls this tick
+
+    # 0. at 00:00:00 every living agent rewrites its summary of earlier days
+    summaries: list[tuple[str, str]] = []
+    if settings.BRAIN == "ai" and ai_brain.is_midnight(world):
+        summaries, sum_tick = ai_brain.midnight_summaries(world, conn)
 
     # 1. agents: needs change, then each one decides and acts
     for agent in world.agents:
@@ -68,7 +74,7 @@ def tick(world: World, conn: sqlite3.Connection) -> tuple[list[Decision], list[E
 
     # 3. time moves on
     world.clock.advance()
-    return decisions, events, messages, sum_tick
+    return decisions, events, messages, summaries, sum_tick
 
 def run_path(n: int) -> Path:
     return Path(settings.RUNS_DIR) / f"run{n}.db"
@@ -126,8 +132,8 @@ def main() -> None:
     try:
         show(world)
         while not world.clock.is_finished():
-            decisions, events, messages, sum_tick = tick(world, conn)
-            db.save_tick(conn, world, decisions, events, messages)
+            decisions, events, messages, summaries, sum_tick = tick(world, conn)
+            db.save_tick(conn, world, decisions, events, messages, summaries)
             saved_tick = world.clock.ticks
             counts.update(event.kind for event in events)
             total_cost += sum_tick

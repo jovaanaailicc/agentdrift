@@ -7,7 +7,7 @@ MAP_HEIGHT = 20
 TICK_SECONDS = 30
 # every tick lasts 30 sec
 SIM_DAYS = 1
-SIM_START_HOUR = 8 # every simulation starts from 8am no matter local time
+SIM_START_HOUR = 23 # every simulation starts from 8am no matter local time
 NIGHT_START_HOUR = 22
 NIGHT_END_HOUR = 5   
 
@@ -100,6 +100,10 @@ HEARD_MAX_LINES = 10                # ...but at most this many lines (the newest
 NOTE_MAX_CHARS = 250                # longer notes are cut to this many characters
 NOTES_RECENT = 10                   # an agent sees their newest this-many notes...
 NOTES_IMPORTANT = 10                # ...plus up to this many older important ones (the newest of them)
+
+# --- SUMMARY ---
+SUMMARY_MAX_WORDS = 200             # at midnight each agent rewrites "what I know from before today"...
+SUMMARY_MAX_TOKENS = 400            # ...and the answer may be this long (plain text, not JSON)
 
 # --- DISPLAY ---
 SHOW_EVERY_SECONDS = 60 * 60   # fast mode: redraw once per sim hour

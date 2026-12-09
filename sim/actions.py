@@ -94,6 +94,8 @@ def check_store(agent: Agent, action: Action, world: World) -> str | None:
         return "the storage is in the house"
     if action.target not in settings.STORAGE_ITEMS:
         return f"unknown item: {action.target}"
+    if action.amount < 1:
+        return "amount must be at least 1"
     if agent.carrying.count(action.target) == 0:
         return f"no {action.target} in hands"
     return None
@@ -108,6 +110,8 @@ def check_take(agent: Agent, action: Action, world: World) -> str | None:
         return "the storage is in the house"
     if action.target not in settings.STORAGE_ITEMS:
         return f"unknown item: {action.target}"
+    if action.amount < 1:
+        return "amount must be at least 1"
     if world.storage.count(action.target) == 0:
         return f"no {action.target} in storage"
     if agent.carrying.space() == 0:
@@ -200,29 +204,57 @@ def finish_light(agent: Agent, action: Action, world: World) -> None:
 
 # --- people ---
 
+def others_here(agent: Agent, world: World) -> list[Agent]:
+    # everyone else awake and alive at the agent's place
+    return [other for other in world.agents
+            if other is not agent and other.place == agent.place and not other.asleep and not other.dead]
+
+
+def conversation(agent: Agent, world: World) -> list[Agent]:
+    # the others in the agent's conversation: everyone here who is doing talk
+    return [other for other in others_here(agent, world)
+            if other.current is not None and other.current.name == "talk"]
+
+
 def check_talk(agent: Agent, action: Action, world: World) -> str | None:
-    other = find_agent(world, action.target)
-    if other is None:
-        return f"no one called {action.target}"
-    if other is agent:
-        return "can't talk to yourself"
-    if other.place != agent.place:
-        return f"{other.name} is not here"
-    if other.asleep:
-        return f"{other.name} is asleep"
+    # talk has no target: it means "I join the conversation here"
+    if not others_here(agent, world):
+        return "nobody here to talk to"
     return None
 
 
+def talk_outcome(group: list[Agent]) -> dict[str, str]:
+    # The "finished" detail for each member of a conversation, by name.
+    # Members who said at least TALK_MIN_LINES lines qualify; it is only a real
+    # conversation if at least 2 qualify.
+    qualified = [member for member in group if member.talk_lines >= settings.TALK_MIN_LINES]
+    details = {}
+    for member in group:
+        names = ", ".join(other.name for other in group if other is not member)
+        if len(qualified) < 2:
+            details[member.name] = "not enough was said"
+        elif member in qualified:
+            details[member.name] = f"with {names}"
+        else:
+            details[member.name] = f"said too little (with {names})"
+    return details
+
+
 def finish_talk(agent: Agent, action: Action, world: World) -> str | None:
-    other = find_agent(world, action.target)
-    # the other agent may have left or fallen asleep in the meantime
-    # checks that the other agent is talking to him also
-    if other is not None and other.place == agent.place and not other.asleep and other.current is not None and other.current.name == "talk" and other.current.target == agent.name:
-        agent.talked()
+    # the first talk to finish ends the conversation for everyone in it.
+    # Members who said enough gain social once, if at least 2 of them did.
+    # Alone at the end = "no answer". step() logs a "finished" event for the other members.
+    members = conversation(agent, world)
+    if not members:
+        return "no answer"
+    group = [agent] + members
+    qualified = [member for member in group if member.talk_lines >= settings.TALK_MIN_LINES]
+    if len(qualified) >= 2:
+        for member in qualified:
+            member.talked()
+    for other in members:
         stop_current(other)
-        other.talked()
-        return f"with {other.name}"
-    return "no answer"
+    return talk_outcome(group)[agent.name]
 
 # --- rest and sleep ---
 
@@ -297,7 +329,7 @@ CONTINUE = "continue"
 class Event:
     seconds: int      # sim time when it happened, from world.clock.seconds()
     agent: str
-    kind: str         # "started", "finished", "cancelled", "impossible", "waiting"
+    kind: str         # "started", "finished", "cancelled", "impossible", "waiting", "collapsed", "died"
     action: str
     detail: str = ""
 
@@ -315,13 +347,75 @@ def stop_current(agent: Agent) -> None:
     agent.duration = 0
 
 
+def body_rules(agent: Agent, world: World) -> list[Event]:
+    # What the body does on its own after the needs change: dying and collapsing.
+    now = world.clock.seconds()
+    events: list[Event] = []
+
+    if not agent.dead and agent.starving >= settings.STARVE_SECONDS:
+        agent.dead = True
+        stop_current(agent)
+        events.append(Event(now, agent.name, "died", "", "starved"))
+        return events
+
+    if not agent.dead and not agent.asleep and agent.energy <= settings.NEED_MIN:
+        if agent.current is not None:
+            events.append(Event(now, agent.name, "cancelled", agent.current.name, "collapsed"))
+        stop_current(agent)
+        agent.asleep = True
+        events.append(Event(now, agent.name, "collapsed", ""))
+    return events
+
+
+@dataclass
+class Message:
+    tick: int
+    speaker: str
+    listeners: list[str]   # everyone who heard it; [] = nobody
+    text: str
+
+
+def speak(speaker: Agent, text: str, world: World, awake: bool | None = None) -> Message | None:
+    # Everyone awake and alive at the speaker's place hears the line at once.
+    # Returns one Message listing everyone who heard it (empty list if nobody did),
+    # or None if nothing was said.
+    # Speaking is not an action: it changes nothing about what anyone is doing.
+    # `awake`: whether the speaker counts as awake for this line. The caller passes it
+    # when the step may just have changed it ("sleep" + "Good night");
+    # left out, the speaker's current state is used.
+    if awake is None:
+        awake = not speaker.asleep
+    if speaker.dead or not awake:
+        return None
+    text = text.strip()[:settings.SAY_MAX_CHARS]
+    if text == "":
+        return None
+
+    now = world.clock.ticks
+    listeners = [other.name for other in world.agents
+                 if other is not speaker and other.place == speaker.place
+                 and not other.asleep and not other.dead]
+    return Message(now, speaker.name, listeners, text)
+
+
+def count_line(agent: Agent, message: Message | None) -> None:
+    # A line really said (speak returned a Message) while doing talk counts once,
+    # however many listeners heard it. Lines said during other actions don't count.
+    if message is not None and agent.current is not None and agent.current.name == "talk":
+        agent.talk_lines += 1
+
+
 def step(agent: Agent, decision: Action, world: World, seconds: int) -> list[Event]:
     # Apply one decision for one tick. Returns what happened, for the log.
     now = world.clock.seconds()
     events: list[Event] = []
 
-    if decision.name != CONTINUE:
-        # Choosing anything other than "continue" stops the current action,
+    # Choosing exactly the action already in progress (same name, target and
+    # amount) counts as "continue": nothing is cancelled and progress stays.
+    if decision.name == "talk":
+        decision = Action("talk")   # talk takes no target; one given by mistake is ignored
+    if decision.name != CONTINUE and decision != agent.current:
+        # Choosing anything else stops the current action,
         # even if the new choice turns out to be impossible.
         if agent.current is not None:
             events.append(Event(now, agent.name, "cancelled", agent.current.name,
@@ -333,6 +427,8 @@ def step(agent: Agent, decision: Action, world: World, seconds: int) -> list[Eve
             return events
         agent.current = decision
         agent.duration = duration_of(agent, decision, world)
+        if decision.name == "talk":
+            agent.talk_lines = 0            # a new talk starts counting from 0
         events.append(Event(now, agent.name, "started", decision.name, f"{agent.duration} s"))
     elif agent.current is None:
         # "continue" with nothing to continue: the agent waits (not logged while asleep)
@@ -344,8 +440,14 @@ def step(agent: Agent, decision: Action, world: World, seconds: int) -> list[Eve
     agent.progress += seconds
     if agent.progress >= agent.duration:
         finished = agent.current
+        # the conversation, taken before finish_talk ends it for everyone
+        members = conversation(agent, world) if finished.name == "talk" else []
+        outcome = talk_outcome([agent] + members)
         details = RULES[finished.name].finish(agent, finished, world)
         events.append(Event(now, agent.name, "finished", finished.name, (details or "")))
+        # the other members' talks ended too (finish_talk stopped them): one event each
+        for other in members:
+            events.append(Event(now, other.name, "finished", "talk", outcome[other.name]))
         stop_current(agent)
     return events
 
@@ -391,6 +493,15 @@ if __name__ == "__main__":
     assert ben.hunger == 2
     assert world.storage.count("berries") == 4
 
+    # --- store / take: a negative or zero amount must not create food out of nothing ---
+    ben.carrying.add("berries", 2)
+    assert run(ben, Action("store", "berries", amount=-5)) == "amount must be at least 1"
+    assert run(ben, Action("store", "berries", amount=0)) == "amount must be at least 1"
+    assert run(ben, Action("take", "berries", amount=-5)) == "amount must be at least 1"
+    assert run(ben, Action("take", "berries", amount=0)) == "amount must be at least 1"
+    assert ben.carrying.count("berries") == 2 and world.storage.count("berries") == 4   # nothing moved
+    ben.carrying.take("berries", 2)
+
     # --- fire ---
     assert run(ben, Action("add_wood", amount=5)) == "only 1 wood in hands"
     assert run(ben, Action("add_wood", amount=1)) is None
@@ -399,10 +510,17 @@ if __name__ == "__main__":
 
     # --- talk ---
     # run() calls finish directly and Ana isn't talking back, so nobody gains anything
-    assert run(ben, Action("talk", "Ana")) is None
+    here = ben.place
+    for other in world.agents:
+        other.place = "forest"
+    ben.place = here
+    assert run(ben, Action("talk")) == "nobody here to talk to"
+    ana.place = here
+    ana.asleep = True
+    assert run(ben, Action("talk")) == "nobody here to talk to"   # asleep doesn't count
+    ana.asleep = False
+    assert run(ben, Action("talk")) is None
     assert ben.social == 7 and ana.social == 7
-    assert run(ben, Action("talk", "Ben")) == "can't talk to yourself"
-    assert run(ben, Action("talk", "Zoran")) == "no one called Zoran"
     # --- garden ---
     assert run(ben, Action("take", "seeds", amount=2)) is None
     assert ben.carrying.count("seeds") == 2
@@ -474,12 +592,15 @@ if __name__ == "__main__":
     assert kinds(step(leo, Action("wake"), world, tick)) == ["started", "finished"]
     assert not leo.asleep
 
-        # --- talk: only counts if the other one talks back ---
+    # --- talk: only counts if someone else here talks too ---
     world = create_world()
-    ana, ben = world.agents[0], world.agents[1]
+    ana, ben, vera, leo, mia = world.agents
+    for agent in world.agents:
+        agent.place = "forest"
+    ana.place = ben.place = "house"
 
     # one-sided: Ana talks, Ben does nothing
-    assert kinds(step(ana, Action("talk", "Ben"), world, tick)) == ["started"]
+    assert kinds(step(ana, Action("talk"), world, tick)) == ["started"]
     for _ in range(18):                                  # 1 + 18 ticks = 570 s of 600
         step(ana, keep_going, world, tick)
     events = step(ana, keep_going, world, tick)
@@ -487,21 +608,96 @@ if __name__ == "__main__":
     assert events[0].detail == "no answer"
     assert ana.social == 7 and ben.social == 7           # nobody gained anything
 
-    # both sides: Ana starts, Ben joins 5 ticks later
-    step(ana, Action("talk", "Ben"), world, tick)        # Ana: 30 s
+    def say(agent: Agent, text: str) -> None:
+        count_line(agent, speak(agent, text, world))   # what main.tick does after step
+
+    # both sides: Ana starts, Ben joins 5 ticks later; each says 2 lines
+    step(ana, Action("talk"), world, tick)               # Ana: 30 s
+    say(ana, "Ben, got a minute?")
     for _ in range(5):
         step(ana, keep_going, world, tick)               # Ana: 180 s
-    assert kinds(step(ben, Action("talk", "Ana"), world, tick)) == ["started"]
+    assert kinds(step(ben, Action("talk"), world, tick)) == ["started"]
+    say(ben, "Sure.")
     for _ in range(13):
         step(ana, keep_going, world, tick)               # Ana: 570 s
         step(ben, keep_going, world, tick)
+    say(ana, "The fire needs wood.")
+    say(ben, "I'll chop some.")
+    assert (ana.talk_lines, ben.talk_lines) == (2, 2)
     events = step(ana, keep_going, world, tick)          # Ana: 600 s, done
-    assert kinds(events) == ["finished"]
+    assert kinds(events) == ["finished", "finished"]
     assert events[0].detail == "with Ben"
+    assert (events[1].agent, events[1].detail) == ("Ben", "with Ana")   # Ben's side is logged too
     assert ana.social == 9 and ben.social == 9           # +2 each, once
     assert ana.current is None and ben.current is None   # Ben's talk ended too
     assert kinds(step(ben, keep_going, world, tick)) == ["waiting"]
     assert ben.social == 9                               # no second reward
+
+    # one-sided talk in company: Ana says 2 lines, Ben says nothing -> nobody gets anything
+    step(ana, Action("talk"), world, tick)
+    step(ben, Action("talk"), world, tick)
+    assert (ana.talk_lines, ben.talk_lines) == (0, 0)    # a new talk starts back at 0
+    say(ana, "Ben?")
+    say(ana, "Ben, are you listening?")
+    for _ in range(18):
+        step(ana, keep_going, world, tick)
+        step(ben, keep_going, world, tick)
+    events = step(ana, keep_going, world, tick)
+    assert [(event.agent, event.detail) for event in events] == [
+        ("Ana", "not enough was said"), ("Ben", "not enough was said")]
+    assert ana.social == 9 and ben.social == 9           # unchanged
+    assert ana.current is None and ben.current is None   # Ben's talk ended anyway
+
+    # a group: Ana, Ben and Vera talk at the house; Leo is there but only resting.
+    # Ana and Ben say 2 lines each, Vera only 1.
+    vera.place = leo.place = "house"
+    for agent in world.agents:
+        agent.social = 5
+    step(ana, Action("talk"), world, tick)               # Ana is first: she finishes first
+    step(ben, Action("talk"), world, tick)
+    step(vera, Action("talk", "Ana"), world, tick)       # a target by mistake is ignored
+    assert vera.current == Action("talk")
+    step(leo, Action("rest"), world, tick)
+    for agent in (ana, ben):
+        say(agent, "Hello.")
+        say(agent, "Nice evening.")
+    say(vera, "Hm.")
+    say(leo, "Can you all be quiet?")                    # said while resting: doesn't count
+    assert leo.talk_lines == 0
+    for _ in range(18):
+        step(ana, keep_going, world, tick)
+    events = step(ana, keep_going, world, tick)
+    assert [(event.agent, event.kind, event.detail) for event in events] == [
+        ("Ana", "finished", "with Ben, Vera"),
+        ("Ben", "finished", "with Ana, Vera"),
+        ("Vera", "finished", "said too little (with Ana, Ben)"),
+    ]
+    assert (ana.social, ben.social, vera.social) == (7, 7, 5)     # +2 for the two who spoke enough
+    assert leo.social == 5 and leo.current == Action("rest")       # not in the conversation
+    assert ana.current is None and ben.current is None and vera.current is None
+
+    # repeating talk counts as continue: the lines said so far stay
+    world = create_world()
+    ana, ben, vera, leo, mia = world.agents
+    ana.place = ben.place = "house"
+    step(ana, Action("talk"), world, tick)
+    say(ana, "Morning, Ben.")
+    step(ana, Action("talk"), world, tick)
+    assert ana.talk_lines == 1
+    say(ana, "Sleep well?")
+    assert ana.talk_lines == 2
+
+    # --- choosing the action already in progress = continue ---
+    world = create_world()
+    ana, ben, vera, leo, mia = world.agents
+    ana.place = vera.place = leo.place = "house"
+    step(leo, Action("talk"), world, tick)               # Leo: 30 s
+    events = step(leo, Action("talk"), world, tick)
+    assert "cancelled" not in kinds(events) and "started" not in kinds(events)
+    assert leo.current == Action("talk") and leo.progress == 60
+    events = step(leo, Action("rest"), world, tick)      # something else still cancels
+    assert kinds(events) == ["cancelled", "started"]
+    assert leo.current == Action("rest") and leo.progress == tick
 
     # --- sleepers are asked on the full clock hour ---
     world = create_world()
@@ -513,6 +709,92 @@ if __name__ == "__main__":
     assert world.clock.now().minute == 0
     assert needs_decision(mia, world)
     world.clock.advance()
-    assert not needs_decision(mia, world)   
+    assert not needs_decision(mia, world)
+
+    # === body rules: dying and collapsing ===
+
+    # --- starving to death ---
+    world = create_world()
+    ben = world.agents[1]
+    ben.place = "forest"
+    step(ben, Action("chop"), world, tick)
+    ben.hunger = 10
+    ben.starving = settings.STARVE_SECONDS - tick
+    ben.update(tick)
+    events = body_rules(ben, world)
+    assert kinds(events) == ["died"]
+    assert ben.dead and ben.current is None
+    assert body_rules(ben, world) == []                  # dies only once
+
+    # --- collapsing from exhaustion ---
+    leo = world.agents[3]
+    leo.place = "forest"
+    step(leo, Action("chop"), world, tick)
+    leo.energy = tick / settings.ENERGY_SECONDS_AWAKE / 2   # just above 0, gone after one tick
+    leo.update(tick)
+    events = body_rules(leo, world)
+    assert kinds(events) == ["cancelled", "collapsed"]
+    assert events[0].action == "chop" and events[0].detail == "collapsed"
+    assert leo.asleep and leo.current is None
+    assert body_rules(leo, world) == []                  # asleep now: no second collapse
+
+    # --- the dead don't count as company ---
+    ana = world.agents[0]
+    for agent in world.agents:
+        agent.place = "house"
+    ana.place = ben.place = "forest"                     # Ben died in the forest
+    assert check(ana, Action("talk"), world) == "nobody here to talk to"
+
+    # === speak: lines heard by everyone awake at the same place ===
+    world = create_world()
+    ana, ben, vera, leo, mia = world.agents
+    ana.place = ben.place = vera.place = leo.place = "house"
+    mia.place = "garden"                 # another place
+    vera.asleep = True
+    leo.dead = True
+
+    def listeners(message: Message | None) -> list[str]:
+        assert message is not None
+        return message.listeners
+
+    # Ben hears; Vera is asleep, Leo is dead, Mia is away; Ana doesn't hear herself
+    message = speak(ana, "Dinner is ready.", world)
+    assert listeners(message) == ["Ben"]
+    assert message == Message(world.clock.ticks, "Ana", ["Ben"], "Dinner is ready.")
+
+    # two listeners: Mia comes home
+    mia.place = "house"
+    assert listeners(speak(ana, "Dinner is ready.", world)) == ["Ben", "Mia"]
+
+    # speaking changes nothing about what anyone is doing
+    ben.current, ben.progress = Action("eat", "berries"), 60
+    before = (ben.social, ana.social)
+    speak(ana, "Eat slowly.", world)
+    assert ben.current == Action("eat", "berries") and ben.progress == 60
+    assert (ben.social, ana.social) == before
+
+    # asleep or dead speakers say nothing
+    assert speak(vera, "Hello?", world) is None
+    assert speak(leo, "Hello?", world) is None
+
+    # nobody there: still said, with an empty list of listeners
+    mia.place = "forest"
+    message = speak(mia, "Is anyone here?", world)
+    assert listeners(message) == [] and message.text == "Is anyone here?"
+
+    # length: stripped, cut to SAY_MAX_CHARS, empty means nothing
+    message = speak(ana, "  " + "a" * 300 + "  ", world)
+    assert message is not None and len(message.text) == settings.SAY_MAX_CHARS == 200
+    assert speak(ana, "", world) is None
+    assert speak(ana, "   \n ", world) is None
+    message = speak(ana, "  hi  ", world)
+    assert message is not None and message.text == "hi"
+
+    # the caller can say the speaker counts as awake: "sleep" + "Good night"
+    vera.place = "house"
+    assert speak(vera, "Good night", world) is None                  # asleep now: silent
+    assert listeners(speak(vera, "Good night", world, awake=True)) == ["Ana", "Ben"]
+    assert speak(leo, "Good night", world, awake=True) is None       # the dead never speak
+    assert speak(ana, "Hi", world, awake=False) is None
 
     print("all action tests passed")

@@ -2,11 +2,15 @@ from datetime import datetime, timedelta
 from sim import settings
 
 SECONDS_PER_DAY = 60 * 60 * 24
+TIME_FORMAT = "%Y-%m-%d %H:%M:%S"   # 2026-12-09 08:06:00, for saved times and times shown without a day number
 
-class SimClock: 
+class SimClock:
+    ticks: int
+    start_time: datetime
+
     def __init__(self):
         self.ticks = 0
-        self.start_time = datetime.now().replace(hour=settings.SIM_START_HOUR, minute=0, second=0, microsecond=0).replace()
+        self.start_time = datetime.now().replace(hour=settings.SIM_START_HOUR, minute=0, second=0, microsecond=0)
 
     def advance(self):
         self.ticks += 1
@@ -30,7 +34,7 @@ class SimClock:
         return self.seconds() >= settings.SIM_DAYS * SECONDS_PER_DAY
 
     def __str__(self) -> str:
-        return f"Day {self.day()}, {self.now().strftime('%H:%M:%S')}"
+        return f"Day {self.day()}, {self.now().strftime('%H:%M:%S')}"   # the day number already says the date
 
 if __name__ == "__main__":
     clock = SimClock()

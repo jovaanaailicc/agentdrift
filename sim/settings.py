@@ -7,7 +7,7 @@ MAP_HEIGHT = 20
 TICK_SECONDS = 30
 # every tick lasts 30 sec
 SIM_DAYS = 1
-SIM_START_HOUR = 8 # every simulation starts from 8am no matter local time
+SIM_START_HOUR = 23 # every simulation starts from 8am no matter local time
 NIGHT_START_HOUR = 22
 NIGHT_END_HOUR = 5   
 
@@ -60,6 +60,7 @@ SOCIAL_START = 7
 HUNGER_SECONDS_AWAKE = 2 * 60 * 60     # +1 hunger
 HUNGER_SECONDS_ASLEEP = 4 * 60 * 60    # +1 hunger
 FOOD_VALUE = {"berries": 1, "vegetables": 2}
+STARVE_SECONDS = 2 * 60 * 60   # hunger at max for this long = death
 
 ENERGY_SECONDS_AWAKE = 2 * 60 * 60     # -1 energy
 ENERGY_PER_HOUR_SLEEP = 2
@@ -67,6 +68,7 @@ ENERGY_PER_HOUR_SLEEP_COLD = 1         # fire is out
 
 SOCIAL_SECONDS_ALONE = 2 * 60 * 60     # -1 social
 SOCIAL_PER_TALK = 2
+TALK_MIN_LINES = 2                     # lines each member must say during talk to get the bonus
 
 CARRY_MAX = 10
 
@@ -85,25 +87,44 @@ REST_ENERGY = 1
 
 SLEEP_DECISION_SECONDS = 60 * 60   # asleep agents are asked once per sim hour
 
+# --- WHAT OTHERS CAN SEE ---
+LOOKS_VERY_HUNGRY = 8               # others see "looks very hungry" at this hunger or more
+LOOKS_EXHAUSTED = 2                 # others see "looks exhausted" at this energy or less
+
+# --- SPEAKING ---
+SAY_MAX_CHARS = 200                 # longer lines are cut to this many characters
+HEARD_WINDOW_SECONDS = 10 * 60      # an agent sees what was said to them in the last 10 sim minutes
+HEARD_MAX_LINES = 10                # ...but at most this many lines (the newest ones)
+
+# --- NOTEBOOK ---
+NOTE_MAX_CHARS = 250                # longer notes are cut to this many characters
+NOTES_RECENT = 10                   # an agent sees their newest this-many notes...
+NOTES_IMPORTANT = 10                # ...plus up to this many older important ones (the newest of them)
+
+# --- SUMMARY ---
+SUMMARY_MAX_WORDS = 200             # at midnight each agent rewrites "what I know from before today"...
+SUMMARY_MAX_TOKENS = 400            # ...and the answer may be this long (plain text, not JSON)
+
 # --- DISPLAY ---
 SHOW_EVERY_SECONDS = 60 * 60   # fast mode: redraw once per sim hour
 SHOW_PAUSE = 0.5            # fast mode: seconds to wait after each redraw, so you can watch
 
 # --- RUN ---
-BRAIN = "rules"               # "rules" now; "ai" from step 4
+BRAIN = "ai"               # "rules" now; "ai" from step 4
 RUNS_DIR = "runs"
 
 LLM_MODEL = "claude-haiku-5-5"
 LLM_MAX_TOKENS = 300  # max tokens allowed in each response 
-LLM_EFFORT = None # decided after the trial run
 
 LLM_PRICE_INPUT = 0.1 # $ per milion tokens
 LLM_PRICE_OUTPUT = 0.5
 LLM_PRICE_CACHE_READ = 0.01
 LLM_PRICE_CACHE_WRITE = 0.125
 
-LLM_ATTEMPTS = 10 # in case of invalid answer, how many more times does the model get asked 
+LLM_ATTEMPTS = 10 # after API errors, how many more times does the model get asked 
 LLM_WAIT = 30 # 30s wait between attempts 
 LLM_TIMEOUT_SECONDS = 120 # max 2min wait for one request: after that APITimeOutError
 LLM_EFFORT = "medium"
+# the answer already asks for a reason, so thinking isnt needed
+LLM_THINKING = False # Haiku 5.5 thinks by default and uses all tokens
 

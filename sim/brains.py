@@ -43,7 +43,7 @@ def nearest_bush_with_berries(agent: Agent, world: World) -> str | None:
 
 def someone_to_talk_to(agent: Agent, world: World) -> Agent | None:
     return next((other for other in world.agents
-                 if other is not agent and other.place == agent.place and not other.asleep), None)
+                if other is not agent and other.place == agent.place and not other.asleep and not other.dead), None)
 
 
 # --- the brain ---
@@ -102,9 +102,8 @@ def decide(agent: Agent, world: World) -> Action:
 
     # 9. lonely and someone is here: talk
     if agent.social <= LONELY:
-        other = someone_to_talk_to(agent, world)
-        if other is not None:
-            return Action("talk", other.name)
+        if someone_to_talk_to(agent, world) is not None:
+            return Action("talk")
 
     # 10. garden: harvest what's ready, plant seeds in empty plots
     if first_plot(world, PlotState.READY) is not None and agent.carrying.space() > 0:
@@ -176,5 +175,18 @@ if __name__ == "__main__":
     ben.asleep = True
     ben.energy = 9.5
     assert decide(ben, world) == Action("wake")       # it's noon
+
+    # --- lonely, but nobody talks to the dead ---
+    ana = world.agents[0]
+    ben.asleep = False
+    ben.place = ana.place = "house"
+    for other in world.agents[2:]:
+        other.place = "forest"                        # only Ana is here with Ben
+    ben.social = LONELY
+    assert decide(ben, world) == Action("talk")          # alive: Ben talks
+    ana.dead = True
+    action = decide(ben, world)
+    print("lonely Ben next to dead Ana decides:", action)
+    assert action != Action("talk")
 
     print("all brain tests passed")

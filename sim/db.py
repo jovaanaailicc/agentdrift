@@ -2,19 +2,28 @@
 
 Every tick is saved in one transaction, so after a crash the database always ends
 at the last complete tick, and load_world() continues from exactly there.
+
+How ticks are numbered: a tick is the step from clock tick N to N+1.
+- world_state / agent_state rows are snapshots taken AFTER the step, so they get N+1
+  ("the world as it is at tick N+1"). Tick 0 is the starting state.
+- actions / events / messages / llm_calls happen DURING the step, so they get N
+  (the time they started). So the last saved snapshot is always one higher than
+  the last action: snapshot 24 is the result of the actions at tick 23.
 """
 import json
 import sqlite3
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass
 
 from sim import settings
 from sim.action import Action, Decision
-from sim.actions import Event
+from sim.actions import Event, Message
 from sim.agent import Agent
-from sim.clock import SimClock
+from sim.clock import TIME_FORMAT, SimClock
 from sim.map import WorldMap
+from sim.prompts import PERSONALITIES
 from sim.resources import Bush, GardenPlot, Hearth, PlotState, Storage
 from sim.world import World
 
@@ -28,16 +37,22 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_info (
     name        TEXT NOT NULL,
     brain       TEXT NOT NULL,      -- "rules" or "ai"
-    start_time  TEXT NOT NULL,      -- sim clock start, ISO format
-    created_at  TEXT NOT NULL,
-    settings    TEXT NOT NULL       -- JSON copy of all settings used
+    start_time  TEXT NOT NULL,      -- sim clock start, "2026-12-09 08:00:00"
+    created_at  TEXT NOT NULL,      -- real time the run was made, same format
+    settings    TEXT NOT NULL,      -- JSON copy of all settings used
+    code_version TEXT NOT NULL      -- git commit, e.g. "3c07eb3", "3c07eb3+changes" or "unknown"
+);
+
+CREATE TABLE IF NOT EXISTS run_comments (   -- my own notes about the run, see sim/comment.py
+    created_at  TEXT NOT NULL,      -- real time, same format as run_info.created_at
+    text        TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS agents (
     name        TEXT PRIMARY KEY,
     age         INTEGER NOT NULL,
     role        TEXT,               -- filled in step 4
-    personality TEXT                -- filled in step 4
+    personality TEXT                -- the text from prompts.PERSONALITIES used in this run
 );
 
 CREATE TABLE IF NOT EXISTS world_state (
@@ -66,6 +81,9 @@ CREATE TABLE IF NOT EXISTS agent_state (
     progress       INTEGER NOT NULL,
     duration       INTEGER NOT NULL,
     carrying       TEXT NOT NULL,      -- JSON
+    dead           INTEGER NOT NULL,   -- 0 or 1
+    starving       INTEGER NOT NULL,   -- seconds at hunger 10 so far
+    talk_lines     INTEGER NOT NULL,   -- lines said during the current talk
     PRIMARY KEY (tick, agent)
 );
 
@@ -89,20 +107,28 @@ CREATE TABLE IF NOT EXISTS events (      -- what happened because of decisions
     detail  TEXT NOT NULL DEFAULT ''
 );
 
-CREATE TABLE IF NOT EXISTS messages (    -- step 4
+CREATE TABLE IF NOT EXISTS messages (    -- one row per line said
     id        INTEGER PRIMARY KEY,
     tick      INTEGER NOT NULL,
     speaker   TEXT NOT NULL,
-    listener  TEXT NOT NULL,
+    listeners TEXT NOT NULL,             -- JSON ["Ana", "Ben"]; [] = nobody heard it
     text      TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS memories (    -- step 4
+CREATE TABLE IF NOT EXISTS memories (    -- kind "summary": rewritten by each agent at midnight
     id     INTEGER PRIMARY KEY,
-    tick   INTEGER NOT NULL,
+    tick   INTEGER NOT NULL,             -- the midnight tick it was written at
     agent  TEXT NOT NULL,
     kind   TEXT NOT NULL,                -- "day" or "summary"
     text   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+    id         INTEGER PRIMARY KEY,
+    tick       INTEGER NOT NULL,
+    agent      TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    important  INTEGER NOT NULL DEFAULT 0   -- 0 or 1
 );
 
 CREATE TABLE IF NOT EXISTS interviews (  -- step 5
@@ -151,30 +177,51 @@ def settings_as_json() -> str:
     return json.dumps(values, default=str)
 
 
+def code_version() -> str:
+    """The git commit the code is on, e.g. "3c07eb3"; "3c07eb3+changes" if there are
+    uncommitted changes; "unknown" if git can't tell (not installed, not a repository)."""
+    project = Path(__file__).resolve().parent.parent      # ask git about this project, wherever we run from
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=project,
+                                capture_output=True, text=True, check=True).stdout.strip()
+        changes = subprocess.run(["git", "status", "--porcelain"], cwd=project,
+                                 capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    if not commit:
+        return "unknown"
+    return f"{commit}+changes" if changes else commit
+
+
 def start_run(conn: sqlite3.Connection, world: World, name: str, brain: str) -> None:
     """Write the run's description and the family, then save tick 0."""
     with conn:
         conn.execute(
-            "INSERT INTO run_info (name, brain, start_time, created_at, settings) VALUES (?, ?, ?, ?, ?)",
-            (name, brain, world.clock.start_time.isoformat(), datetime.now().isoformat(), settings_as_json()),
+            "INSERT INTO run_info (name, brain, start_time, created_at, settings, code_version) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (name, brain, world.clock.start_time.strftime(TIME_FORMAT), datetime.now().strftime(TIME_FORMAT),
+             settings_as_json(), code_version()),
         )
         conn.executemany(
-            "INSERT INTO agents (name, age) VALUES (?, ?)",
-            [(agent.name, agent.age) for agent in world.agents],
+            "INSERT INTO agents (name, age, personality) VALUES (?, ?, ?)",
+            [(agent.name, agent.age, PERSONALITIES[agent.name]) for agent in world.agents],
         )
     save_tick(conn, world, [], [])
 
 
 def save_tick(conn: sqlite3.Connection, world: World,
-              decisions: list[Decision], events: list[Event]) -> None:
-    """Save the state after a tick plus what happened during it. All or nothing."""
+              decisions: list[Decision], events: list[Event],
+              messages: list[Message] | None = None,
+              summaries: list[tuple[str, str]] | None = None) -> None:
+    """Save the state after a tick plus what happened during it. All or nothing.
+    summaries: (agent, text) pairs written at midnight, at the start of this step."""
     tick = world.clock.ticks
     hearth = world.hearth
     with conn:   # one transaction: commits at the end, rolls back on any error
         conn.execute(
             "INSERT INTO world_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                tick, world.clock.now().isoformat(), world.clock.day(),
+                tick, world.clock.now().strftime(TIME_FORMAT), world.clock.day(),
                 hearth.wood, int(hearth.burning), hearth.burn,
                 json.dumps(world.storage.items),
                 json.dumps({name: {"berries": b.berries, "growth": b.growth}
@@ -184,7 +231,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
             ),
         )
         conn.executemany(
-            "INSERT INTO agent_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO agent_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     tick, a.name, a.place, a.hunger, a.energy, a.social, int(a.asleep),
@@ -192,6 +239,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
                     a.current.target if a.current else None,
                     a.current.amount if a.current else None,
                     a.progress, a.duration, json.dumps(a.carrying.items),
+                    int(a.dead), a.starving, a.talk_lines,
                 )
                 for a in world.agents
             ],
@@ -206,6 +254,82 @@ def save_tick(conn: sqlite3.Connection, world: World,
             "INSERT INTO events (tick, agent, kind, action, detail) VALUES (?, ?, ?, ?, ?)",
             [(e.seconds // settings.TICK_SECONDS, e.agent, e.kind, e.action, e.detail) for e in events],
         )
+        conn.executemany(
+            "INSERT INTO messages (tick, speaker, listeners, text) VALUES (?, ?, ?, ?)",
+            [(m.tick, m.speaker, json.dumps(m.listeners), m.text) for m in (messages or [])],
+        )
+        conn.executemany(
+            "INSERT INTO memories (tick, agent, kind, text) VALUES (?, ?, 'summary', ?)",
+            [(tick - 1, agent, text) for agent, text in (summaries or [])],   # written during step N
+        )
+        notes = [(d, d.remember.strip()[:settings.NOTE_MAX_CHARS]) for d in decisions]
+        conn.executemany(
+            "INSERT INTO notes (tick, agent, text, important) VALUES (?, ?, ?, ?)",
+            [(d.tick, d.agent, text, int(d.important)) for d, text in notes if text],
+        )
+
+
+def notebook(conn: sqlite3.Connection, agent_name: str) -> list[tuple[int, str, bool]]:
+    """What this agent sees of their notebook, oldest first, as (tick, text, important):
+    the newest NOTES_RECENT notes, plus up to NOTES_IMPORTANT important notes older
+    than those (the newest of them)."""
+    recent = conn.execute(
+        "SELECT id, tick, text, important FROM notes WHERE agent = ? "
+        "ORDER BY id DESC LIMIT ?",                     # newest first, so LIMIT keeps the newest
+        (agent_name, settings.NOTES_RECENT),
+    ).fetchall()
+    oldest_recent = recent[-1]["id"] if recent else 0
+    older_important = conn.execute(
+        "SELECT id, tick, text, important FROM notes "
+        "WHERE agent = ? AND important = 1 AND id < ? "
+        "ORDER BY id DESC LIMIT ?",
+        (agent_name, oldest_recent, settings.NOTES_IMPORTANT),
+    ).fetchall()
+    rows = recent + older_important                     # newest first, all the way down
+    rows.reverse()                                      # ...then turn them around: oldest first
+    return [(row["tick"], row["text"], bool(row["important"])) for row in rows]
+
+
+def notes_between(conn: sqlite3.Connection, agent_name: str,
+                  from_tick: int, to_tick: int) -> list[tuple[int, str, bool]]:
+    """All of this agent's notes with from_tick <= tick <= to_tick, oldest first,
+    as (tick, text, important). No limit: the midnight summary reads the whole day."""
+    rows = conn.execute(
+        "SELECT tick, text, important FROM notes "
+        "WHERE agent = ? AND tick >= ? AND tick <= ? ORDER BY id",
+        (agent_name, from_tick, to_tick),
+    ).fetchall()
+    return [(row["tick"], row["text"], bool(row["important"])) for row in rows]
+
+
+def latest_summary(conn: sqlite3.Connection, agent_name: str) -> str:
+    """The agent's newest midnight summary, or "" before the first midnight."""
+    row = conn.execute(
+        "SELECT text FROM memories WHERE agent = ? AND kind = 'summary' "
+        "ORDER BY id DESC LIMIT 1",
+        (agent_name,),
+    ).fetchone()
+    return row["text"] if row else ""
+
+
+def recent_heard(conn: sqlite3.Connection, agent_name: str, tick: int) -> list[tuple[str, int, str]]:
+    """What this agent heard in the last HEARD_WINDOW_SECONDS before `tick` (included):
+    the newest HEARD_MAX_LINES lines, oldest first, as (speaker, tick, text)."""
+    window_ticks = settings.HEARD_WINDOW_SECONDS // settings.TICK_SECONDS
+    rows = conn.execute(
+        "SELECT speaker, tick, text FROM messages "
+        "WHERE EXISTS (SELECT 1 FROM json_each(messages.listeners) WHERE value = ?) "   # listeners contains her
+        "AND tick > ? AND tick <= ? "
+        "ORDER BY tick DESC, id DESC LIMIT ?",          # newest first, so LIMIT keeps the newest
+        (agent_name, tick - window_ticks, tick, settings.HEARD_MAX_LINES),
+    ).fetchall()
+    rows.reverse()                                      # ...then turn them around: oldest first
+    return [(row["speaker"], row["tick"], row["text"]) for row in rows]
+
+
+def run_cost(conn: sqlite3.Connection) -> float:
+    """What every model call of this run has cost so far, in USD (failed calls count 0)."""
+    return conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls").fetchone()[0]
 
 
 def load_world(conn: sqlite3.Connection) -> World | None:
@@ -217,7 +341,7 @@ def load_world(conn: sqlite3.Connection) -> World | None:
     run = conn.execute("SELECT * FROM run_info").fetchone()
 
     clock = SimClock()
-    clock.start_time = datetime.fromisoformat(run["start_time"])
+    clock.start_time = datetime.fromisoformat(run["start_time"])   # reads old "T" rows too
     clock.ticks = tick
 
     bushes = {
@@ -241,6 +365,7 @@ def load_world(conn: sqlite3.Connection) -> World | None:
             asleep=bool(a["asleep"]),
             carrying=Storage(items=json.loads(a["carrying"]), capacity=settings.CARRY_MAX),
             current=current, progress=a["progress"], duration=a["duration"],
+            dead=bool(a["dead"]), starving=a["starving"], talk_lines=a["talk_lines"],
         ))
 
     return World(
@@ -253,26 +378,30 @@ def load_world(conn: sqlite3.Connection) -> World | None:
         agents=agents,
     )
 
+# a record for the log 
 @dataclass
 class Request:
     purpose: str
     agent: str | None        # the agent's name, not the Agent object - SQL can only store simple variables not objects 
     tick: int | None
-    system: str
-    prompt: str
+    system: list[str] # rules + personality
+    prompt: list[str] # summary + situation
 
 # it either has a stop_reason or an error message at one time
 def log_call(conn: sqlite3.Connection, request: Request, reply: Reply | None, error: str | None) -> None:
     """Save one model call, successful or not, as one row in llm_calls.""" # docstring = explains what the function does
     # python keeps it alongside the function, comments get thrown away
+    # the parts are joined back into one readable text; empty parts (no summary yet) are left out
+    prompt = "\n\n".join(part for part in request.prompt if part)
+    system = "\n\n".join(part for part in request.system if part)
     if reply is None:
         # the call failed: no answer, so the 9 answer columns are empty
         values = (
-            request.tick, request.agent, request.purpose, request.prompt, request.system,
+            request.tick, request.agent, request.purpose, prompt, system,
         ) + (None,) * 9 + (error,)
     else:
         values = (
-            request.tick, request.agent, request.purpose, request.prompt, request.system,
+            request.tick, request.agent, request.purpose, prompt, system,
             reply.text, reply.input_tokens, reply.cache_read_tokens, reply.cache_write_tokens,
             reply.output_tokens, reply.thinking_tokens, reply.call_cost, reply.seconds, reply.stop_reason,
             None,
@@ -297,6 +426,9 @@ if __name__ == "__main__":
 
     world = create_world()
     start_run(conn, world, name="test", brain="rules")
+    version = conn.execute("SELECT code_version FROM run_info").fetchone()[0]
+    print("code version:", version)
+    assert version == "unknown" or version.removesuffix("+changes").isalnum()
 
     # change things in every part of the world
     world.clock.advance()
@@ -316,6 +448,10 @@ if __name__ == "__main__":
     ben.progress = 600
     ben.duration = 1800
     world.agents[4].asleep = True
+    world.agents[2].dead = True
+    world.agents[2].starving = 7200
+    world.agents[0].current = Action("talk")
+    world.agents[0].talk_lines = 3
 
     decision = Decision(tick=1, agent="Ben", action=Action("chop"), decided_by="rules")
     event = Event(seconds=30, agent="Ben", kind="started", action="chop", detail="1800 s")
@@ -331,11 +467,15 @@ if __name__ == "__main__":
     assert loaded.plots == world.plots
     assert loaded.agents == world.agents          # every field of every agent
     print("loaded Ben:", loaded.agents[1])
+    assert loaded.agents[2].dead and loaded.agents[2].starving == 7200   # the dead stay dead
+    assert loaded.agents[0].talk_lines == 3      # a restart mid-conversation keeps the lines said
 
     assert conn.execute("SELECT COUNT(*) FROM world_state").fetchone()[0] == 2   # tick 0 and tick 2
     assert conn.execute("SELECT COUNT(*) FROM agent_state").fetchone()[0] == 10
     assert conn.execute("SELECT decided_by FROM actions").fetchone()[0] == "rules"
     assert conn.execute("SELECT kind, tick FROM events").fetchone()[:] == ("started", 1)
+    stored = conn.execute("SELECT personality FROM agents WHERE name = 'Mia'").fetchone()[0]
+    assert stored == PERSONALITIES["Mia"]          # the run records which texts it used
 
     # saving the same tick twice is a bug, and the database refuses it
     try:
@@ -346,6 +486,89 @@ if __name__ == "__main__":
         raise AssertionError("saving tick 2 twice should fail")
     assert conn.execute("SELECT COUNT(*) FROM agent_state").fetchone()[0] == 10   # nothing half-saved
 
+    # --- messages: saved with the tick, read back by recent_heard ---
+    conn = connect(":memory:")
+    world = create_world()
+    start_run(conn, world, name="test", brain="rules")
+    window = settings.HEARD_WINDOW_SECONDS // settings.TICK_SECONDS   # 20 ticks
+    said = [Message(t, "Ana", ["Ben"], f"line {t}") for t in range(30)]  # Ben hears ticks 0..29
+    said += [Message(5, "Mia", ["Ana"], "old"),                          # Ana: one old line...
+             Message(30, "Mia", ["Ana", "Vera"], "hi"),                  # ...two recent
+             Message(31, "Ben", ["Ana"], "hello"),
+             Message(31, "Leo", [], "nobody heard this")]
+    world.clock.advance()
+    save_tick(conn, world, [], [], said)
+    assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 34
+
+    # never more than the limit: the newest 10 of Ben's 20 lines in the window, oldest first
+    heard = recent_heard(conn, "Ben", 29)
+    print("Ben heard:", heard[0], "...", heard[-1])
+    assert [t for _, t, _ in heard] == list(range(20, 30))
+    assert heard[0] == ("Ana", 20, "line 20")
+
+    # only inside the window: at tick 12, lines 0..12 are inside, the limit keeps 3..12
+    assert [t for _, t, _ in recent_heard(conn, "Ben", 12)] == list(range(3, 13))
+
+    # only for that listener, only inside the window, nothing from the future
+    assert recent_heard(conn, "Ana", 31) == [("Mia", 30, "hi"), ("Ben", 31, "hello")]
+    assert recent_heard(conn, "Ana", 29) == []                  # tick 5 is too old, 30 not yet said
+    assert recent_heard(conn, "Ana", 5 + window - 1) == [("Mia", 5, "old")]
+    assert recent_heard(conn, "Ana", 5 + window) == []          # exactly 10 min later: gone
+    assert recent_heard(conn, "Vera", 31) == [("Mia", 30, "hi")]       # one line, two listeners
+    assert recent_heard(conn, "Leo", 31) == []                        # nobody heard Leo, not even Leo
+    row = conn.execute("SELECT listeners FROM messages WHERE speaker = 'Leo'").fetchone()
+    assert json.loads(row["listeners"]) == []                         # still stored
+
+    # save_tick without messages still works (the default)
+    world.clock.advance()
+    save_tick(conn, world, [], [])
+
+    # --- notes: saved from decisions, read back by notebook ---
+    def note(tick: int, agent: str, remember: str, important: bool = False) -> Decision:
+        return Decision(tick=tick, agent=agent, action=Action("rest"), decided_by="ai",
+                        remember=remember, important=important)
+
+    world.clock.advance()
+    save_tick(conn, world, [
+        note(40, "Ana", "  wood is low  ", important=True),       # stripped
+        note(40, "Ben", ""),                                      # empty: no row
+        note(40, "Mia", "   "),                                   # only spaces: no row
+        note(40, "Leo", "x" * 500),                               # cut to NOTE_MAX_CHARS
+    ], [])
+    assert notebook(conn, "Ana") == [(40, "wood is low", True)]
+    assert notebook(conn, "Ben") == [] and notebook(conn, "Mia") == []
+    assert notebook(conn, "Leo")[0][1] == "x" * settings.NOTE_MAX_CHARS
+
+    # Vera writes 40 notes; every 2nd one (ticks 100, 102, ...) is important: 15 older ones, more than the limit
+    for i in range(40):
+        world.clock.advance()
+        save_tick(conn, world, [note(100 + i, "Vera", f"note {i}", important=i % 2 == 0)], [])
+    book = notebook(conn, "Vera")
+    ticks = [t for t, _, _ in book]
+    recent = list(range(140 - settings.NOTES_RECENT, 140))          # the newest NOTES_RECENT
+    older = [t for t in range(100, 140 - settings.NOTES_RECENT) if t % 2 == 0]
+    assert ticks == older[-settings.NOTES_IMPORTANT:] + recent      # oldest first
+    assert ticks == sorted(ticks)
+    assert all(important for t, _, important in book if t < recent[0])
+    print("Vera's notebook:", ticks)
+
+    # few notes: all of them, nothing repeated; and only the agent's own
+    assert notebook(conn, "Ana") == [(40, "wood is low", True)]
+    assert all(text.startswith("note") for _, text, _ in book)
+
+    # an old important note stays when 20 newer ordinary ones push the rest out
+    world.clock.advance()
+    save_tick(conn, world, [note(200, "Mia", "plain old note"), note(200, "Mia", "keep this", important=True)], [])
+    for i in range(20):
+        world.clock.advance()
+        save_tick(conn, world, [note(201 + i, "Mia", f"ordinary {i}")], [])
+    book = notebook(conn, "Mia")
+    assert book[0] == (200, "keep this", True)                     # first: it is the oldest shown
+    assert "plain old note" not in [text for _, text, _ in book]   # pushed out
+    assert [t for t, _, _ in book[1:]] == list(range(221 - settings.NOTES_RECENT, 221))
+    assert len(book) == settings.NOTES_RECENT + 1
+    print("notes tests passed")
+
         # --- log_call: one successful call and one failed call ---
     import math
     from sim.llm import Reply      # imported here, not at the top, so there's no circular import
@@ -354,7 +577,7 @@ if __name__ == "__main__":
 
     request = Request(
         purpose="test", agent="Ana", tick=5,
-        system="You are Ana, a careful mother.", prompt="What do you do now?",
+        system=["RULES", "You are Ana, a careful mother."], prompt=["SUMMARY", "What do you do now?"],
     )
     reply = Reply(
         text="I check on the children.",
@@ -366,7 +589,7 @@ if __name__ == "__main__":
 
     failed = Request(
         purpose="test", agent=None, tick=None,
-        system="You are Ana, a careful mother.", prompt="What do you do now?",
+        system=["RULES", "You are Ana, a careful mother."], prompt=["", "What do you do now?"],
     )
     log_call(conn, failed, None, "APIConnectionError: no internet")
 
@@ -377,7 +600,8 @@ if __name__ == "__main__":
     ok, bad = rows
     # the successful call: everything filled in, no error
     assert ok["id"] == 1 and ok["tick"] == 5 and ok["agent"] == "Ana"
-    assert ok["purpose"] == "test" and ok["system_prompt"] == "You are Ana, a careful mother."
+    assert ok["purpose"] == "test" and ok["system_prompt"] == "RULES\n\nYou are Ana, a careful mother."
+    assert ok["prompt"] == "SUMMARY\n\nWhat do you do now?"          # the parts, joined
     assert ok["response"] == "I check on the children."
     assert ok["output_tokens"] == 237 and ok["thinking_tokens"] == 81
     assert math.isclose(ok["cost_usd"], 0.0001221)
@@ -386,7 +610,7 @@ if __name__ == "__main__":
 
     # the failed call: the question is saved, the answer columns are empty
     assert bad["id"] == 2 and bad["agent"] is None and bad["tick"] is None
-    assert bad["prompt"] == "What do you do now?"
+    assert bad["prompt"] == "What do you do now?"                    # the empty summary is left out
     assert bad["response"] is None and bad["cost_usd"] is None and bad["stop_reason"] is None
     assert bad["error"] == "APIConnectionError: no internet"
 

@@ -18,10 +18,15 @@ class Agent:
     asleep: bool = False
     carrying: Storage = field(default_factory=lambda: Storage(capacity=settings.CARRY_MAX))
     current: Action | None = None   # None = doing nothing
+    dead: bool = False
+    starving: int = 0               # seconds starving so far
     progress: int = 0               # seconds done so far
     duration: int = 0               # seconds needed in total
+    talk_lines: int = 0             # lines said during the current (or last) talk
 
     def update(self, seconds: int, fire_burning: bool = True) -> None: 
+        if self.dead:
+            return      
         if (self.asleep):
             self.hunger += seconds / settings.HUNGER_SECONDS_ASLEEP
             if (fire_burning == False):
@@ -33,6 +38,11 @@ class Agent:
             self.hunger += seconds / settings.HUNGER_SECONDS_AWAKE
             self.energy -= seconds / settings.ENERGY_SECONDS_AWAKE
             self.social -= seconds / settings.SOCIAL_SECONDS_ALONE
+        # starving counts the same way asleep or awake
+        if self.hunger >= settings.NEED_MAX:
+            self.starving += seconds
+        else:
+            self.starving = 0
         self.hunger = clamp(self.hunger)
         self.social = clamp(self.social)
         self.energy = clamp(self.energy)
@@ -116,5 +126,22 @@ if __name__ == "__main__":
     
         # --- A new agent is doing nothing ---
     assert ben.current is None and ben.progress == 0
+
+    # --- Starving: grows at hunger 10, resets after eating ---
+    sam = Agent("Sam", 30)
+    sam.hunger = 10
+    sam.update(30)
+    sam.update(30)
+    assert sam.starving == 60
+    sam.eat("berries")
+    sam.update(30)
+    assert sam.hunger < 10 and sam.starving == 0
+
+    # --- Starving counts while asleep too ---
+    sam.hunger = 10
+    sam.asleep = True
+    sam.update(30)
+    sam.update(30)
+    assert sam.starving == 60
 
     print("all agent tests passed")

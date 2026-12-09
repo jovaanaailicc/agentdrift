@@ -22,6 +22,7 @@ class Agent:
     starving: int = 0               # seconds starving so far
     progress: int = 0               # seconds done so far
     duration: int = 0               # seconds needed in total
+    talk_lines: int = 0             # lines said during the current (or last) talk
 
     def update(self, seconds: int, fire_burning: bool = True) -> None: 
         if self.dead:

@@ -125,35 +125,12 @@ def mechanics() -> str:
         "A stopped walk leaves you where you started.\n"
         "- Choosing the action you are already doing counts as continue.\n"
         "- Everyone at your place who is doing talk is in one conversation. It ends when the first of "
-        "their talks finishes, and then everyone in it gets the social bonus. If nobody else "
-        "is talking with you by then, you get nothing.\n"
+        "their talks finishes, and then it is over for everyone in it. If nobody else "
+        "is talking with you by then, you get nothing. "
+        f"You get the social bonus only if you said at least {settings.TALK_MIN_LINES} lines "
+        "during the conversation, and at least one other person did too.\n"
         "- Speaking does not stop what you are doing and gives no social bonus by itself; "
         "only a conversation does."
-    )
-def notebook() -> str:
-    return (
-        "YOUR NOTEBOOK AND MEMORY\n"
-        "- You remember nothing by yourself between turns. You see only what is in front of you now, "
-        "a short summary of earlier days, and your notebook.\n"
-        "- You can write a note in any answer. Notes are never deleted; you see your newest notes "
-        "and the ones you marked as important."
-    )
-
-def answer_format() -> str:
-    return (
-        "HOW TO ANSWER\n"
-        "Answer with one JSON object and nothing else:\n"
-        '{"action": "...", "target": "...", "amount": 1, "say": "...", '
-        '"reason": "...", "remember": "...", "important": false}\n'
-        "- action: one action name from the list.\n"
-        "- target: the place or item if the action needs one.\n"
-        "- amount: for store, take and add_wood.\n"
-        f"- say: what you say out loud, one sentence, at most {settings.SAY_MAX_CHARS} characters; "
-        "everyone awake at your place hears it. You can speak with any action, including continue.\n"
-        "- reason: one short sentence, why.\n"
-        f"- remember: a note for your notebook, if you want to write one, at most {settings.NOTE_MAX_CHARS} characters.\n"
-        "- important: true if this note should stay in view longer.\n"
-        "Leave out the fields you don't need."
     )
 
 def rules_text() -> str:
@@ -161,6 +138,32 @@ def rules_text() -> str:
              actions(), mechanics(), notebook(), answer_format()]
     return "\n\n".join(parts)
 
+def notebook() -> str:
+    return (
+        "YOUR NOTEBOOK AND MEMORY\n"
+        "- You remember nothing by yourself between turns. You see only what is in front of you now, "
+        "a short summary of earlier days, and your notebook.\n"
+        "- You can write a note in any answer. Each note is saved with the day and time. "
+        "Notes are never deleted; you see your newest notes and the ones you marked as important."
+    )
+
+def answer_format() -> str:
+    return (
+        "HOW TO ANSWER\n"
+        "Answer with one JSON object and nothing else. Only action is required, for example:\n"
+        '{"action": "continue"}\n'
+        "Add the other fields only when you use them:\n"
+        "- target: the place or item, if the action needs one.\n"
+        "- amount: for store, take and add_wood.\n"
+        f"- say: only when you say something out loud; one sentence, at most {settings.SAY_MAX_CHARS} "
+        "characters. Everyone awake at your place hears it. You can speak with any action, including continue.\n"
+        "- reason: one short sentence, why.\n"
+        f"- remember: only when you want to keep something for later; at most {settings.NOTE_MAX_CHARS} characters.\n"
+        # to change: only when you want to remember something later
+        "- important: true if this note should stay in view longer.\n"
+        'A full example: {"action": "store", "target": "berries", "amount": 5, '
+        '"say": "I brought berries.", "reason": "My hands are full."}'
+    )
 
 # Strings written next to each other inside ( ) are joined into one string,
 # so each text can span several lines without extra spaces or line breaks.

@@ -10,7 +10,7 @@ from pathlib import Path
 from sim import brains, ai_brain
 from sim import db, settings
 from sim.action import Action, Decision
-from sim.actions import CONTINUE, HOUSE, Event, Message, body_rules, needs_decision, speak, step
+from sim.actions import CONTINUE, HOUSE, Event, Message, body_rules, count_line, needs_decision, speak, step
 from sim.display import show
 from sim.world import World, create_world
 from sim.clock import TIME_FORMAT
@@ -54,7 +54,9 @@ def tick(world: World, conn: sqlite3.Connection) -> tuple[list[Decision], list[E
         # and "wake" + "Good morning" are both heard.
         if decision is not None and decision.say:
             awake = awake_before or not agent.asleep
-            messages.extend(speak(agent, decision.say, world, awake))
+            said = speak(agent, decision.say, world, awake)
+            count_line(agent, said)     # counts toward the conversation only while doing talk
+            messages.extend(said)
 
     # 2. the world: bushes grow, crops grow, the fire burns
     for bush in world.bushes.values():

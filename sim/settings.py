@@ -68,6 +68,7 @@ ENERGY_PER_HOUR_SLEEP_COLD = 1         # fire is out
 
 SOCIAL_SECONDS_ALONE = 2 * 60 * 60     # -1 social
 SOCIAL_PER_TALK = 2
+TALK_MIN_LINES = 2                     # lines each member must say during talk to get the bonus
 
 CARRY_MAX = 10
 

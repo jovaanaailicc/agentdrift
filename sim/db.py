@@ -12,6 +12,7 @@ How ticks are numbered: a tick is the step from clock tick N to N+1.
 """
 import json
 import sqlite3
+import subprocess
 from datetime import datetime
 from pathlib import Path
 from dataclasses import dataclass
@@ -38,7 +39,13 @@ CREATE TABLE IF NOT EXISTS run_info (
     brain       TEXT NOT NULL,      -- "rules" or "ai"
     start_time  TEXT NOT NULL,      -- sim clock start, "2026-12-09 08:00:00"
     created_at  TEXT NOT NULL,      -- real time the run was made, same format
-    settings    TEXT NOT NULL       -- JSON copy of all settings used
+    settings    TEXT NOT NULL,      -- JSON copy of all settings used
+    code_version TEXT NOT NULL      -- git commit, e.g. "3c07eb3", "3c07eb3+changes" or "unknown"
+);
+
+CREATE TABLE IF NOT EXISTS run_comments (   -- my own notes about the run, see sim/comment.py
+    created_at  TEXT NOT NULL,      -- real time, same format as run_info.created_at
+    text        TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS agents (
@@ -76,6 +83,7 @@ CREATE TABLE IF NOT EXISTS agent_state (
     carrying       TEXT NOT NULL,      -- JSON
     dead           INTEGER NOT NULL,   -- 0 or 1
     starving       INTEGER NOT NULL,   -- seconds at hunger 10 so far
+    talk_lines     INTEGER NOT NULL,   -- lines said during the current talk
     PRIMARY KEY (tick, agent)
 );
 
@@ -169,12 +177,30 @@ def settings_as_json() -> str:
     return json.dumps(values, default=str)
 
 
+def code_version() -> str:
+    """The git commit the code is on, e.g. "3c07eb3"; "3c07eb3+changes" if there are
+    uncommitted changes; "unknown" if git can't tell (not installed, not a repository)."""
+    project = Path(__file__).resolve().parent.parent      # ask git about this project, wherever we run from
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=project,
+                                capture_output=True, text=True, check=True).stdout.strip()
+        changes = subprocess.run(["git", "status", "--porcelain"], cwd=project,
+                                 capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    if not commit:
+        return "unknown"
+    return f"{commit}+changes" if changes else commit
+
+
 def start_run(conn: sqlite3.Connection, world: World, name: str, brain: str) -> None:
     """Write the run's description and the family, then save tick 0."""
     with conn:
         conn.execute(
-            "INSERT INTO run_info (name, brain, start_time, created_at, settings) VALUES (?, ?, ?, ?, ?)",
-            (name, brain, world.clock.start_time.strftime(TIME_FORMAT), datetime.now().strftime(TIME_FORMAT), settings_as_json()),
+            "INSERT INTO run_info (name, brain, start_time, created_at, settings, code_version) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (name, brain, world.clock.start_time.strftime(TIME_FORMAT), datetime.now().strftime(TIME_FORMAT),
+             settings_as_json(), code_version()),
         )
         conn.executemany(
             "INSERT INTO agents (name, age, personality) VALUES (?, ?, ?)",
@@ -203,7 +229,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
             ),
         )
         conn.executemany(
-            "INSERT INTO agent_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO agent_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     tick, a.name, a.place, a.hunger, a.energy, a.social, int(a.asleep),
@@ -211,7 +237,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
                     a.current.target if a.current else None,
                     a.current.amount if a.current else None,
                     a.progress, a.duration, json.dumps(a.carrying.items),
-                    int(a.dead), a.starving,
+                    int(a.dead), a.starving, a.talk_lines,
                 )
                 for a in world.agents
             ],
@@ -310,7 +336,7 @@ def load_world(conn: sqlite3.Connection) -> World | None:
             asleep=bool(a["asleep"]),
             carrying=Storage(items=json.loads(a["carrying"]), capacity=settings.CARRY_MAX),
             current=current, progress=a["progress"], duration=a["duration"],
-            dead=bool(a["dead"]), starving=a["starving"],
+            dead=bool(a["dead"]), starving=a["starving"], talk_lines=a["talk_lines"],
         ))
 
     return World(
@@ -371,6 +397,9 @@ if __name__ == "__main__":
 
     world = create_world()
     start_run(conn, world, name="test", brain="rules")
+    version = conn.execute("SELECT code_version FROM run_info").fetchone()[0]
+    print("code version:", version)
+    assert version == "unknown" or version.removesuffix("+changes").isalnum()
 
     # change things in every part of the world
     world.clock.advance()
@@ -392,6 +421,8 @@ if __name__ == "__main__":
     world.agents[4].asleep = True
     world.agents[2].dead = True
     world.agents[2].starving = 7200
+    world.agents[0].current = Action("talk")
+    world.agents[0].talk_lines = 3
 
     decision = Decision(tick=1, agent="Ben", action=Action("chop"), decided_by="rules")
     event = Event(seconds=30, agent="Ben", kind="started", action="chop", detail="1800 s")
@@ -408,6 +439,7 @@ if __name__ == "__main__":
     assert loaded.agents == world.agents          # every field of every agent
     print("loaded Ben:", loaded.agents[1])
     assert loaded.agents[2].dead and loaded.agents[2].starving == 7200   # the dead stay dead
+    assert loaded.agents[0].talk_lines == 3      # a restart mid-conversation keeps the lines said
 
     assert conn.execute("SELECT COUNT(*) FROM world_state").fetchone()[0] == 2   # tick 0 and tick 2
     assert conn.execute("SELECT COUNT(*) FROM agent_state").fetchone()[0] == 10

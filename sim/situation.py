@@ -116,7 +116,11 @@ def doing_line(agent: Agent) -> str:
         return "Doing: nothing"
     done = agent.progress // 60
     total = math.ceil(agent.duration / 60)
-    return f"Doing: {action_label(agent.current)}, {done} of {total} min done. {STOPS_NOTE}"
+    line = f"Doing: {action_label(agent.current)}, {done} of {total} min done"
+    if agent.current.name == "talk":
+        lines = "line" if agent.talk_lines == 1 else "lines"
+        line += f", you have said {agent.talk_lines} {lines}"
+    return f"{line}. {STOPS_NOTE}"
 
 
 def since_last_turn(agent: Agent, world: World, conn: sqlite3.Connection) -> list[str]:
@@ -370,7 +374,9 @@ if __name__ == "__main__":
     step(ana, Action("talk"), world, tick)
     assert "- Ana is talking" in situation(ben, world, conn)
     assert "Ana is talking" in situation(leo, world, conn)
-    assert "Doing: talk, 0 of 10 min done." in situation(ana, world, conn)
+    assert "Doing: talk, 0 of 10 min done, you have said 0 lines." in situation(ana, world, conn)
+    ana.talk_lines = 1
+    assert "Doing: talk, 0 of 10 min done, you have said 1 line." in situation(ana, world, conn)
 
     # --- the other side of a finished conversation sees that it ended ---
     save(world, conn, events=[Event(world.clock.seconds(), "Ben", "finished", "talk", "with Ana")])

@@ -56,7 +56,8 @@ def tick(world: World, conn: sqlite3.Connection) -> tuple[list[Decision], list[E
             awake = awake_before or not agent.asleep
             said = speak(agent, decision.say, world, awake)
             count_line(agent, said)     # counts toward the conversation only while doing talk
-            messages.extend(said)
+            if said is not None:
+                messages.append(said)
 
     # 2. the world: bushes grow, crops grow, the fire burns
     for bush in world.bushes.values():

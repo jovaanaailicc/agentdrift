@@ -371,13 +371,14 @@ def body_rules(agent: Agent, world: World) -> list[Event]:
 class Message:
     tick: int
     speaker: str
-    listener: str     # "" = nobody heard it
+    listeners: list[str]   # everyone who heard it; [] = nobody
     text: str
 
 
-def speak(speaker: Agent, text: str, world: World, awake: bool | None = None) -> list[Message]:
+def speak(speaker: Agent, text: str, world: World, awake: bool | None = None) -> Message | None:
     # Everyone awake and alive at the speaker's place hears the line at once.
-    # Returns one Message per listener, or one with listener "" if nobody heard it.
+    # Returns one Message listing everyone who heard it (empty list if nobody did),
+    # or None if nothing was said.
     # Speaking is not an action: it changes nothing about what anyone is doing.
     # `awake`: whether the speaker counts as awake for this line. The caller passes it
     # when the step may just have changed it ("sleep" + "Good night");
@@ -385,24 +386,22 @@ def speak(speaker: Agent, text: str, world: World, awake: bool | None = None) ->
     if awake is None:
         awake = not speaker.asleep
     if speaker.dead or not awake:
-        return []
+        return None
     text = text.strip()[:settings.SAY_MAX_CHARS]
     if text == "":
-        return []
+        return None
 
     now = world.clock.ticks
-    listeners = [other for other in world.agents
+    listeners = [other.name for other in world.agents
                  if other is not speaker and other.place == speaker.place
                  and not other.asleep and not other.dead]
-    if not listeners:
-        return [Message(now, speaker.name, "", text)]
-    return [Message(now, speaker.name, other.name, text) for other in listeners]
+    return Message(now, speaker.name, listeners, text)
 
 
-def count_line(agent: Agent, messages: list[Message]) -> None:
-    # A line really said (speak returned something) while doing talk counts once,
+def count_line(agent: Agent, message: Message | None) -> None:
+    # A line really said (speak returned a Message) while doing talk counts once,
     # however many listeners heard it. Lines said during other actions don't count.
-    if messages and agent.current is not None and agent.current.name == "talk":
+    if message is not None and agent.current is not None and agent.current.name == "talk":
         agent.talk_lines += 1
 
 
@@ -754,13 +753,14 @@ if __name__ == "__main__":
     vera.asleep = True
     leo.dead = True
 
-    def listeners(messages: list[Message]) -> list[str]:
-        return [message.listener for message in messages]
+    def listeners(message: Message | None) -> list[str]:
+        assert message is not None
+        return message.listeners
 
     # Ben hears; Vera is asleep, Leo is dead, Mia is away; Ana doesn't hear herself
-    messages = speak(ana, "Dinner is ready.", world)
-    assert listeners(messages) == ["Ben"]
-    assert messages[0] == Message(world.clock.ticks, "Ana", "Ben", "Dinner is ready.")
+    message = speak(ana, "Dinner is ready.", world)
+    assert listeners(message) == ["Ben"]
+    assert message == Message(world.clock.ticks, "Ana", ["Ben"], "Dinner is ready.")
 
     # two listeners: Mia comes home
     mia.place = "house"
@@ -774,26 +774,27 @@ if __name__ == "__main__":
     assert (ben.social, ana.social) == before
 
     # asleep or dead speakers say nothing
-    assert speak(vera, "Hello?", world) == []
-    assert speak(leo, "Hello?", world) == []
+    assert speak(vera, "Hello?", world) is None
+    assert speak(leo, "Hello?", world) is None
 
-    # nobody there: one row with listener ""
+    # nobody there: still said, with an empty list of listeners
     mia.place = "forest"
-    messages = speak(mia, "Is anyone here?", world)
-    assert listeners(messages) == [""] and messages[0].text == "Is anyone here?"
+    message = speak(mia, "Is anyone here?", world)
+    assert listeners(message) == [] and message.text == "Is anyone here?"
 
     # length: stripped, cut to SAY_MAX_CHARS, empty means nothing
-    messages = speak(ana, "  " + "a" * 300 + "  ", world)
-    assert len(messages[0].text) == settings.SAY_MAX_CHARS == 200
-    assert speak(ana, "", world) == []
-    assert speak(ana, "   \n ", world) == []
-    assert speak(ana, "  hi  ", world)[0].text == "hi"
+    message = speak(ana, "  " + "a" * 300 + "  ", world)
+    assert message is not None and len(message.text) == settings.SAY_MAX_CHARS == 200
+    assert speak(ana, "", world) is None
+    assert speak(ana, "   \n ", world) is None
+    message = speak(ana, "  hi  ", world)
+    assert message is not None and message.text == "hi"
 
     # the caller can say the speaker counts as awake: "sleep" + "Good night"
     vera.place = "house"
-    assert speak(vera, "Good night", world) == []                    # asleep now: silent
+    assert speak(vera, "Good night", world) is None                  # asleep now: silent
     assert listeners(speak(vera, "Good night", world, awake=True)) == ["Ana", "Ben"]
-    assert speak(leo, "Good night", world, awake=True) == []         # the dead never speak
-    assert speak(ana, "Hi", world, awake=False) == []
+    assert speak(leo, "Good night", world, awake=True) is None       # the dead never speak
+    assert speak(ana, "Hi", world, awake=False) is None
 
     print("all action tests passed")

@@ -107,11 +107,11 @@ CREATE TABLE IF NOT EXISTS events (      -- what happened because of decisions
     detail  TEXT NOT NULL DEFAULT ''
 );
 
-CREATE TABLE IF NOT EXISTS messages (    -- one row per listener; listener '' = nobody heard it
+CREATE TABLE IF NOT EXISTS messages (    -- one row per line said
     id        INTEGER PRIMARY KEY,
     tick      INTEGER NOT NULL,
     speaker   TEXT NOT NULL,
-    listener  TEXT NOT NULL,
+    listeners TEXT NOT NULL,             -- JSON ["Ana", "Ben"]; [] = nobody heard it
     text      TEXT NOT NULL
 );
 
@@ -253,8 +253,8 @@ def save_tick(conn: sqlite3.Connection, world: World,
             [(e.seconds // settings.TICK_SECONDS, e.agent, e.kind, e.action, e.detail) for e in events],
         )
         conn.executemany(
-            "INSERT INTO messages (tick, speaker, listener, text) VALUES (?, ?, ?, ?)",
-            [(m.tick, m.speaker, m.listener, m.text) for m in (messages or [])],
+            "INSERT INTO messages (tick, speaker, listeners, text) VALUES (?, ?, ?, ?)",
+            [(m.tick, m.speaker, json.dumps(m.listeners), m.text) for m in (messages or [])],
         )
         notes = [(d, d.remember.strip()[:settings.NOTE_MAX_CHARS]) for d in decisions]
         conn.executemany(
@@ -290,7 +290,8 @@ def recent_heard(conn: sqlite3.Connection, agent_name: str, tick: int) -> list[t
     window_ticks = settings.HEARD_WINDOW_SECONDS // settings.TICK_SECONDS
     rows = conn.execute(
         "SELECT speaker, tick, text FROM messages "
-        "WHERE listener = ? AND tick > ? AND tick <= ? "
+        "WHERE EXISTS (SELECT 1 FROM json_each(messages.listeners) WHERE value = ?) "   # listeners contains her
+        "AND tick > ? AND tick <= ? "
         "ORDER BY tick DESC, id DESC LIMIT ?",          # newest first, so LIMIT keeps the newest
         (agent_name, tick - window_ticks, tick, settings.HEARD_MAX_LINES),
     ).fetchall()
@@ -462,10 +463,11 @@ if __name__ == "__main__":
     world = create_world()
     start_run(conn, world, name="test", brain="rules")
     window = settings.HEARD_WINDOW_SECONDS // settings.TICK_SECONDS   # 20 ticks
-    said = [Message(t, "Ana", "Ben", f"line {t}") for t in range(30)]  # Ben hears ticks 0..29
-    said += [Message(5, "Mia", "Ana", "old"),                          # Ana: one old line...
-             Message(30, "Mia", "Ana", "hi"), Message(31, "Ben", "Ana", "hello"),   # ...two recent
-             Message(31, "Leo", "", "nobody heard this")]
+    said = [Message(t, "Ana", ["Ben"], f"line {t}") for t in range(30)]  # Ben hears ticks 0..29
+    said += [Message(5, "Mia", ["Ana"], "old"),                          # Ana: one old line...
+             Message(30, "Mia", ["Ana", "Vera"], "hi"),                  # ...two recent
+             Message(31, "Ben", ["Ana"], "hello"),
+             Message(31, "Leo", [], "nobody heard this")]
     world.clock.advance()
     save_tick(conn, world, [], [], said)
     assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 34
@@ -484,8 +486,10 @@ if __name__ == "__main__":
     assert recent_heard(conn, "Ana", 29) == []                  # tick 5 is too old, 30 not yet said
     assert recent_heard(conn, "Ana", 5 + window - 1) == [("Mia", 5, "old")]
     assert recent_heard(conn, "Ana", 5 + window) == []          # exactly 10 min later: gone
-    assert recent_heard(conn, "Vera", 31) == []
-    assert recent_heard(conn, "", 31) == [("Leo", 31, "nobody heard this")]   # still stored
+    assert recent_heard(conn, "Vera", 31) == [("Mia", 30, "hi")]       # one line, two listeners
+    assert recent_heard(conn, "Leo", 31) == []                        # nobody heard Leo, not even Leo
+    row = conn.execute("SELECT listeners FROM messages WHERE speaker = 'Leo'").fetchone()
+    assert json.loads(row["listeners"]) == []                         # still stored
 
     # save_tick without messages still works (the default)
     world.clock.advance()

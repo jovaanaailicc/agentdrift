@@ -385,10 +385,10 @@ if __name__ == "__main__":
     # --- heard lines saved with save_tick: with their times, oldest first ---
     for _ in range(3):
         save(world, conn)                                         # a minute and a half passes
-    lines = [Message(world.clock.ticks, "Vera", "Ana", "The north bush is full."),
-             Message(world.clock.ticks, "Leo", "Ana", "I'm going to the forest.")]
+    lines = [Message(world.clock.ticks, "Vera", ["Ana"], "The north bush is full."),
+             Message(world.clock.ticks, "Leo", ["Ana"], "I'm going to the forest.")]
     save(world, conn, messages=lines)
-    save(world, conn, messages=[Message(world.clock.ticks, "Mia", "Ana", "I'm hungry!")])
+    save(world, conn, messages=[Message(world.clock.ticks, "Mia", ["Ana"], "I'm hungry!")])
     text = situation(ana, world, conn)
     print(text, "\n")
     assert ('Recently heard:\n'
@@ -480,7 +480,7 @@ if __name__ == "__main__":
                  "night comes, and somebody has to check the garden and bring the seeds back home. ") * 2
     messages = []
     for _ in range(settings.HEARD_MAX_LINES + 2):               # all said on Ben's previous turn
-        messages += speak(vera, long_line, world)                # cut to SAY_MAX_CHARS by speak()
+        messages.append(speak(vera, long_line, world))           # cut to SAY_MAX_CHARS by speak()
     save(world, conn, [previous], events, messages)              # now at last_tick
     assert world.clock.ticks == last_tick and not world.clock.is_finished()
 

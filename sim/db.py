@@ -277,26 +277,30 @@ def load_world(conn: sqlite3.Connection) -> World | None:
         agents=agents,
     )
 
+# a record for the log 
 @dataclass
 class Request:
     purpose: str
     agent: str | None        # the agent's name, not the Agent object - SQL can only store simple variables not objects 
     tick: int | None
-    system: str
-    prompt: str
+    system: list[str] # rules + personality
+    prompt: list[str] # summary + situation
 
 # it either has a stop_reason or an error message at one time
 def log_call(conn: sqlite3.Connection, request: Request, reply: Reply | None, error: str | None) -> None:
     """Save one model call, successful or not, as one row in llm_calls.""" # docstring = explains what the function does
     # python keeps it alongside the function, comments get thrown away
+    # the parts are joined back into one readable text; empty parts (no summary yet) are left out
+    prompt = "\n\n".join(part for part in request.prompt if part)
+    system = "\n\n".join(part for part in request.system if part)
     if reply is None:
         # the call failed: no answer, so the 9 answer columns are empty
         values = (
-            request.tick, request.agent, request.purpose, request.prompt, request.system,
+            request.tick, request.agent, request.purpose, prompt, system,
         ) + (None,) * 9 + (error,)
     else:
         values = (
-            request.tick, request.agent, request.purpose, request.prompt, request.system,
+            request.tick, request.agent, request.purpose, prompt, system,
             reply.text, reply.input_tokens, reply.cache_read_tokens, reply.cache_write_tokens,
             reply.output_tokens, reply.thinking_tokens, reply.call_cost, reply.seconds, reply.stop_reason,
             None,
@@ -417,7 +421,7 @@ if __name__ == "__main__":
 
     request = Request(
         purpose="test", agent="Ana", tick=5,
-        system="You are Ana, a careful mother.", prompt="What do you do now?",
+        system=["RULES", "You are Ana, a careful mother."], prompt=["SUMMARY", "What do you do now?"],
     )
     reply = Reply(
         text="I check on the children.",
@@ -429,7 +433,7 @@ if __name__ == "__main__":
 
     failed = Request(
         purpose="test", agent=None, tick=None,
-        system="You are Ana, a careful mother.", prompt="What do you do now?",
+        system=["RULES", "You are Ana, a careful mother."], prompt=["", "What do you do now?"],
     )
     log_call(conn, failed, None, "APIConnectionError: no internet")
 
@@ -440,7 +444,8 @@ if __name__ == "__main__":
     ok, bad = rows
     # the successful call: everything filled in, no error
     assert ok["id"] == 1 and ok["tick"] == 5 and ok["agent"] == "Ana"
-    assert ok["purpose"] == "test" and ok["system_prompt"] == "You are Ana, a careful mother."
+    assert ok["purpose"] == "test" and ok["system_prompt"] == "RULES\n\nYou are Ana, a careful mother."
+    assert ok["prompt"] == "SUMMARY\n\nWhat do you do now?"          # the parts, joined
     assert ok["response"] == "I check on the children."
     assert ok["output_tokens"] == 237 and ok["thinking_tokens"] == 81
     assert math.isclose(ok["cost_usd"], 0.0001221)
@@ -449,7 +454,7 @@ if __name__ == "__main__":
 
     # the failed call: the question is saved, the answer columns are empty
     assert bad["id"] == 2 and bad["agent"] is None and bad["tick"] is None
-    assert bad["prompt"] == "What do you do now?"
+    assert bad["prompt"] == "What do you do now?"                    # the empty summary is left out
     assert bad["response"] is None and bad["cost_usd"] is None and bad["stop_reason"] is None
     assert bad["error"] == "APIConnectionError: no internet"
 

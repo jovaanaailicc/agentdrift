@@ -3,6 +3,8 @@ import time
 import math
 import sqlite3
 
+"""Test has 3 real API calls!"""
+
 from sim import settings
 from sim import db
 from dotenv import load_dotenv
@@ -42,44 +44,70 @@ class Reply:
     stop_reason: str
     seconds: float # how long the call took
 
+_CACHE = {"type": "ephemeral"}   # a cache breakpoint: everything up to and including this block is cached
+
+def _blocks(parts: list[str], cache_last: bool) -> list[dict]:
+    """Turn the parts into API text blocks, each with a cache breakpoint.
+    Empty parts are skipped: the API refuses an empty text block.
+    cache_last=False leaves the last block without a breakpoint (the situation changes every turn)."""
+    blocks = [{"type": "text", "text": part, "cache_control": _CACHE} for part in parts if part]
+    if blocks and not cache_last:
+        del blocks[-1]["cache_control"]
+    return blocks
+
+def _question(system: list[str], prompt: list[str]) -> dict:
+    """The system and messages arguments, the same for a real call and for count_tokens.
+    Breakpoints: after the rules (shared by all agents), after the personality, after the summary.
+    At most 3; the API allows 4."""
+    return {
+        "system": _blocks(system, cache_last=True),
+        "messages": [{"role": "user", "content": _blocks(prompt, cache_last=False)}],
+    }
+
 # system and prompt arent in reply because a failed answer still needs to be logged, and for that needs to know the context of the question
-def ask (system: str, prompt: str, max_token: int | None = None) -> Reply:
-    """Send the question to LLM with system (personality) and prompt and get one answer in return"""
+def ask(system: list[str], prompt: list[str], max_token: int | None = None) -> Reply:
+    """Send the question to LLM with system [rules, personality] and prompt [summary, situation]
+    and get one answer in return"""
     if max_token is None:
         max_token = settings.LLM_MAX_TOKENS      # read the setting at call time
+    extra = {}
+    if settings.LLM_EFFORT is not None:
+        extra["output_config"] = {"effort": settings.LLM_EFFORT}
+    if not settings.LLM_THINKING:
+        extra["thinking"] = {"type": "disabled"}
     start = time.perf_counter()
 
     message = _client.messages.create(
-
-        model= settings.LLM_MODEL,
-        max_tokens= max_token,
-        system= system,
-        messages=[{"role": "user", "content": prompt}]
+        model=settings.LLM_MODEL,
+        max_tokens=max_token,
+        **_question(system, prompt),
+        **extra,
     )
 
     usage = message.usage
-    details= usage.output_tokens_details
+    details = usage.output_tokens_details
+    # the API can return None for the cache counts: turn them into 0 once, use them everywhere
+    input_tokens = usage.input_tokens or 0
+    output_tokens = usage.output_tokens or 0
+    cache_read = usage.cache_read_input_tokens or 0
+    cache_write = usage.cache_creation_input_tokens or 0
 
     return Reply(
         text=next((b.text for b in message.content if b.type == "text"), ""),
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
-        cache_read_tokens=usage.cache_read_input_tokens or 0,
-        cache_write_tokens=usage.cache_creation_input_tokens or 0,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        cache_read_tokens=cache_read,
+        cache_write_tokens=cache_write,
         thinking_tokens=(details.thinking_tokens or 0) if details else 0,
-        call_cost=cost(usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens),
+        call_cost=cost(input_tokens, output_tokens, cache_read, cache_write),
         stop_reason=message.stop_reason,
         seconds=time.perf_counter() - start,
     )
 
-def count_tokens(system: str, prompt: str) -> int:
+def count_tokens(system: list[str], prompt: list[str]) -> int:
     """How many input tokens this question would cost. Free, generates nothing,
     but needs the API key and the internet like a normal call."""
-    result = _client.messages.count_tokens(
-        model=settings.LLM_MODEL,
-        system=system,
-        messages=[{"role": "user", "content": prompt}],
-    )
+    result = _client.messages.count_tokens(model=settings.LLM_MODEL, **_question(system, prompt))
     return result.input_tokens
 
 # private function
@@ -130,9 +158,19 @@ if __name__ == "__main__":
     conn = db.connect(":memory:")
     request = Request(
         purpose="test", agent=None, tick=None,
-        system="You are Ana, 40, a careful mother in a small village. Answer in one sentence.",
-        prompt="It is 7:00. What do you do first?",
+        system=["You are Ana, 40, a careful mother in a small village. Answer in one sentence."],
+        prompt=["", "It is 7:00. What do you do first?"],     # empty summary, like before the first night
     )
+
+    # --- 1b. blocks: empty parts skipped, breakpoints in the right places (no API call) ---
+    q = _question(["RULES", "PERSONALITY"], ["SUMMARY", "SITUATION"])
+    assert [b.get("cache_control") for b in q["system"]] == [_CACHE, _CACHE]      # breakpoints 1 and 2
+    content = q["messages"][0]["content"]
+    assert [b["text"] for b in content] == ["SUMMARY", "SITUATION"]
+    assert "cache_control" in content[0] and "cache_control" not in content[1]  # 3; situation never cached
+    q = _question(["RULES", "PERSONALITY"], ["", "SITUATION"])                  # no summary yet
+    assert q["messages"][0]["content"] == [{"type": "text", "text": "SITUATION"}]
+    print("block tests passed")
 
     # --- 2. a real call: answered and saved ---
     reply = call(conn, request)
@@ -146,7 +184,7 @@ if __name__ == "__main__":
     # --- 2b. count_tokens: free, nothing is generated or saved ---
     from sim.prompts import PERSONALITIES, rules_text
     small = count_tokens(request.system, request.prompt)
-    full = count_tokens(rules_text() + "\n\n" + PERSONALITIES["Ana"], request.prompt)
+    full = count_tokens([rules_text(), PERSONALITIES["Ana"]], request.prompt)
     print(f"tokens: test question {small}, full rules + Ana {full}")
     assert 0 < small < full
     assert count_rows() == 1                                  # not logged as a call
@@ -215,4 +253,43 @@ if __name__ == "__main__":
     finally:
         _call_once, settings.LLM_WAIT = real_call_once, real_wait
 
+    # --- 6. the full prompt for one agent: a few real calls, measured (costs ~1-2 cents) ---
+    # Call 1 writes the cache (rules + personality), calls 2 and 3 should read it.
+    from sim.answer import parse_answer
+    from sim.situation import situation
+    from sim.world import create_world
+
+    world = create_world()
+    conn = db.connect(":memory:")
+    db.start_run(conn, world, name="test", brain="ai")
+    ana = world.agents[0]
+    full = Request(
+        purpose="test", agent=ana.name, tick=world.clock.ticks,
+        system=[rules_text(), PERSONALITIES[ana.name]],
+        prompt=["", situation(ana, world, conn)],               # no summary yet (comes in 4.9)
+    )
+    print(f"\neffort: {settings.LLM_EFFORT}, full prompt: "
+          f"{count_tokens(full.system, full.prompt)} tokens "
+          f"(rules + personality {count_tokens(full.system, ['.'])})")
+    print(f"{'call':>4} {'input':>6} {'c.write':>7} {'c.read':>6} {'output':>6} {'think':>5} "
+          f"{'cost $':>9} {'sec':>5}  stop        answer")
+    replies = []
+    for n in range(1, 4):
+        r = call(conn, full)
+        replies.append(r)
+        answer = parse_answer(r.text, r.stop_reason)
+        shown = answer.error or f"{answer.action} say={answer.say!r}"
+        print(f"{n:>4} {r.input_tokens:>6} {r.cache_write_tokens:>7} {r.cache_read_tokens:>6} "
+              f"{r.output_tokens:>6} {r.thinking_tokens:>5} {r.call_cost:>9.6f} {r.seconds:>5.1f}  "
+              f"{r.stop_reason:<11} {shown}")
+    total = sum(r.call_cost for r in replies)
+    print(f"total ${total:.6f}, average {sum(r.seconds for r in replies) / len(replies):.1f} s per call")
+    if replies[0].cache_write_tokens == 0 and replies[1].cache_read_tokens == 0:
+        print("NOTE: nothing was cached - the system part may be under the model's minimum cacheable length")
+    else:
+        assert replies[1].cache_read_tokens > 0, "the second call should read the cache"
+    row = conn.execute("SELECT system_prompt, prompt FROM llm_calls ORDER BY id DESC").fetchone()
+    assert row["system_prompt"] == rules_text() + "\n\n" + PERSONALITIES[ana.name]   # stored joined
+
     print("all llm tests passed")
+    

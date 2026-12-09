@@ -443,9 +443,9 @@ if __name__ == "__main__":
     from sim.llm import count_tokens
     from sim.prompts import PERSONALITIES, rules_text
     longest = max(PERSONALITIES.values(), key=len)
-    system = rules_text() + "\n\n" + longest
-    tokens = count_tokens(system, text)
-    rules_only = count_tokens(system, QUESTION)
+    system = [rules_text(), longest]
+    tokens = count_tokens(system, [text])
+    rules_only = count_tokens(system, [QUESTION])
     cost = tokens * settings.LLM_PRICE_INPUT / 1_000_000
     print(f"biggest prompt: {tokens} input tokens "
           f"(system ~{rules_only}, situation ~{tokens - rules_only}), "

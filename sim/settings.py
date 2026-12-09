@@ -105,15 +105,16 @@ RUNS_DIR = "runs"
 
 LLM_MODEL = "claude-haiku-5-5"
 LLM_MAX_TOKENS = 300  # max tokens allowed in each response 
-LLM_EFFORT = None # decided after the trial run
 
 LLM_PRICE_INPUT = 0.1 # $ per milion tokens
 LLM_PRICE_OUTPUT = 0.5
 LLM_PRICE_CACHE_READ = 0.01
 LLM_PRICE_CACHE_WRITE = 0.125
 
-LLM_ATTEMPTS = 10 # in case of invalid answer, how many more times does the model get asked 
+LLM_ATTEMPTS = 10 # after API errors, how many more times does the model get asked 
 LLM_WAIT = 30 # 30s wait between attempts 
 LLM_TIMEOUT_SECONDS = 120 # max 2min wait for one request: after that APITimeOutError
 LLM_EFFORT = "medium"
+# the answer already asks for a reason, so thinking isnt needed
+LLM_THINKING = False # Haiku 5.5 thinks by default and uses all tokens
 

@@ -1,9 +1,21 @@
 ## agentdrift 
 
-A 3-day simulation of an AI agent family of 5, powered by Haiku 5.5, measuring how much their personalities drift over time and how they act.
+A 3-day simulation of an AI agent family of 5, powered by Haiku 5.5, saving every decision they make so their behaivour and personalities change can be studied and measured.
+
+## about
+
+The research question: **how do LLM agents change their behaviour during a multi-day run?**
+
+Five family members live in a 20×20 village with a house, berry bushes, a garden and a forest. Every 30 simulated seconds each awake agent decides their next action. Every run is stored in a DB so it can be evaluated, compared and replayed.
 
 ## status
-step 4 in progress: connecting LLM  
+step 5 in progress: evaluation of results
+
+
+
+<!-- NEW DRAFT BELOW: everything above this line is the original text, unchanged -->
+
+<!--
 
 ## done
 step 1 is done: resources, basic rules and strategy for decisions (brains.py) for fallback
@@ -18,3 +30,155 @@ step 3 done: added LLMs and logging every call
 run pip install -r requirements.txt 
 
 from project root folder: python main.py
+## Features
+
+- **Tick-based world:** needs (hunger, energy, social), berry bushes that regrow, garden plots that grow in 24 h, a hearth that burns wood. Agents can starve.
+- **15 actions:** `go`, `pick`, `eat`, `store`, `take`, `plant`, `harvest`, `chop`, `add_wood`, `light`, `talk`, `rest`, `sleep`, `wake`, `continue`.
+- **Speech and conversations:** agents can say a line with any action; everyone awake at the same place hears it. A `talk` only gives the social bonus if each side said at least 2 lines.
+- **Memory:** a notebook (notes can be marked important) and a summary each agent rewrites at midnight.
+- **Two brains:** `"ai"` (Claude) or `"rules"` (a hand-written strategy in `sim/brains.py`). The rules brain is also the fallback when the model's answer can't be read twice in a row.
+- **Cost tracking and resume:** every call is logged with tokens and dollar cost; prompt caching is used for the parts that don't change. Stop with Ctrl+C and `python main.py` continues the run from the last saved tick.
+
+## Getting started
+
+## Project structure
+
+```
+main.py            run loop: ticks, saving, live cost output
+requirements.txt
+sim/
+  settings.py      every number of the world and the model in one place
+  world.py         creates the world
+  map.py           the 20×20 map and places
+  clock.py         simulated time
+  agent.py         an agent and its needs
+  resources.py     bushes, storage, garden plots, hearth
+  action.py        Action and Decision
+  actions.py       what each action checks and does, talk, speaking, body rules
+  brains.py        the rule-based brain (also the fallback)
+  ai_brain.py      the AI brain: decisions and midnight summaries
+  prompts.py       world rules and personalities as text
+  situation.py     what an agent sees on its turn
+  answer.py        reads the model's JSON answer
+  llm.py           the only file that talks to the Anthropic API
+  db.py            SQLite schema, saving and loading runs
+  comment.py       add or list comments in a run file
+  display.py       terminal map and status table
+runs/              run databases (not committed)
+```
+
+-->
+
+
+### prerequisites
+
+- Python 3.14 (the version used during development)
+- An Anthropic API key (only for `BRAIN = "ai"`)
+
+### installation
+
+```bash
+git clone <repo-url>
+cd agentdrift
+python -m venv .venv
+```
+
+Activate the environment:
+
+```powershell
+# Windows (PowerShell)
+.venv\Scripts\Activate.ps1
+```
+
+```bash
+# macOS / Linux
+source .venv/bin/activate
+```
+
+Install the dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+### configuration
+
+Create a file named `.env` in the project root (it is in `.gitignore`):
+
+```
+ANTHROPIC_API_KEY=your-key-here
+```
+
+### run
+
+From the project root:
+
+```bash
+python main.py
+```
+
+You will see the village map in the terminal (a capital letter per agent, lowercase when asleep), a status table, and after every tick the tick's cost and the total cost so far. The run is saved in `runs/runN.db`. If the newest run isn't finished, it is continued instead of starting a new one.
+
+## usage
+
+All settings are in [`sim/settings.py`](sim/settings.py). The ones you will change most:
+
+| Setting | Current value | Meaning |
+|---|---|---|
+| `BRAIN` | `"ai"` | `"ai"` = Claude decides, `"rules"` = no API calls, free |
+| `SIM_DAYS` | `1` | how many simulated days a run lasts |
+| `SIM_START_HOUR` | `23` | the hour a run starts at |
+| `TICK_SECONDS` | `30` | simulated seconds per tick |
+| `REAL_TIME` | `False` | `True` waits 30 real seconds between ticks |
+| `LLM_MODEL` | `"claude-haiku-5-5"` | the model each agent uses |
+| `LLM_ATTEMPTS`, `LLM_WAIT` | `10`, `30` | retries after temporary API errors, and seconds between them |
+
+Add your own comment to a run file (for example what you changed before that run), or list its comments:
+
+```bash
+python -m sim.comment runs/run3.db "shorter notes in the prompt"
+python -m sim.comment runs/run3.db
+```
+
+## how it works
+
+```
+main.py  ->  tick()  ->  for each agent: needs update -> decide -> step
+                              |                |
+                        ai_brain.decide    brains.decide (rules / fallback)
+                              |
+                         llm.call  ->  Anthropic API  (retries, logs to llm_calls)
+                              |
+                         answer.parse_answer  (JSON -> Action)
+         then: bushes, garden, hearth update -> clock advances -> db.save_tick
+```
+
+- **Prompt layout:** rules (same for everyone) → personality → summary → notebook → current situation. Cache breakpoints sit after the first parts, so only the situation is new input each turn.
+- **Asleep agents** are asked only once per simulated hour, and dead agents cost nothing.
+- **Failures:** an unreadable answer is retried once with a note, then the rules brain decides. A permanent API error, or too many temporary ones, stops the run safely (`ModelUnavailable`); run again to continue.
+
+
+## testing
+
+Each module in `sim/` has its own checks that run when you start it directly, for example:
+
+```bash
+python -m sim.actions
+python -m sim.db
+```
+
+Note: `python -m sim.llm` makes **3 real API calls** (it needs the key and costs a little).
+
+<!--
+## Status and roadmap
+
+- [x] Step 1: world, resources, rules brain, terminal display
+- [x] Step 2: SQLite logging of every run
+- [x] Step 3: LLM calls with logging and cost
+- [ ] Step 4 (in progress): connecting the LLM as the agents' brain: notebook, conversations and midnight summaries work
+- [ ] Step 5 (planned): interviews with the agents (the `interviews` table exists, nothing writes to it yet)
+- [ ] Planned: measuring personality drift across days and runs
+
+No results yet: drift has not been measured.
+
+-->

@@ -11,8 +11,6 @@ Five family members live in a 20×20 village with a house, berry bushes, a garde
 ## status
 step 5 in progress: evaluation of results
 
-
-
 <!-- NEW DRAFT BELOW: everything above this line is the original text, unchanged -->
 
 <!--
@@ -68,8 +66,6 @@ runs/              run databases (not committed)
 ```
 
 -->
-
-
 ### prerequisites
 
 - Python 3.14 (the version used during development)

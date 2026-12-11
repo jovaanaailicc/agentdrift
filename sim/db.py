@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS world_state (
     hearth_burn    INTEGER NOT NULL,
     storage        TEXT NOT NULL,      -- JSON {"berries": 5, ...}
     bushes         TEXT NOT NULL,      -- JSON {"north_bush": {"berries": 6, "growth": 0}, ...}
-    plots          TEXT NOT NULL       -- JSON [{"state": "empty", "growth": 0, "crop": {}}, ...]
+    plots          TEXT NOT NULL,      -- JSON [{"state": "empty", "growth": 0, "crop": {}}, ...]
+    saved_at       TEXT NOT NULL       -- real local time the tick was saved, same format as run_info.created_at
 );
 
 CREATE TABLE IF NOT EXISTS agent_state (
@@ -219,7 +220,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
     hearth = world.hearth
     with conn:   # one transaction: commits at the end, rolls back on any error
         conn.execute(
-            "INSERT INTO world_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO world_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 tick, world.clock.now().strftime(TIME_FORMAT), world.clock.day(),
                 hearth.wood, int(hearth.burning), hearth.burn,
@@ -228,6 +229,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
                             for name, b in world.bushes.items()}),
                 json.dumps([{"state": p.state.value, "growth": p.growth, "crop": p.crop.items}
                             for p in world.plots]),
+                datetime.now().strftime(TIME_FORMAT),   # real time: tells a live run from a dead one
             ),
         )
         conn.executemany(
@@ -471,6 +473,11 @@ if __name__ == "__main__":
     assert loaded.agents[0].talk_lines == 3      # a restart mid-conversation keeps the lines said
 
     assert conn.execute("SELECT COUNT(*) FROM world_state").fetchone()[0] == 2   # tick 0 and tick 2
+    # saved_at: real local time in TIME_FORMAT, close to now, never going back
+    first, second = [datetime.strptime(row[0], TIME_FORMAT) for row in
+                     conn.execute("SELECT saved_at FROM world_state ORDER BY tick")]
+    assert abs((datetime.now() - second).total_seconds()) < 5
+    assert second >= first
     assert conn.execute("SELECT COUNT(*) FROM agent_state").fetchone()[0] == 10
     assert conn.execute("SELECT decided_by FROM actions").fetchone()[0] == "rules"
     assert conn.execute("SELECT kind, tick FROM events").fetchone()[:] == ("started", 1)

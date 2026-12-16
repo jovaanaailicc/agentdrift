@@ -4,3 +4,4 @@ __pycache__/
 runs/
 hello_bot.py
 *.png
+*.md

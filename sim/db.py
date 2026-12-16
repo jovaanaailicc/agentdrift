@@ -158,6 +158,10 @@ CREATE TABLE IF NOT EXISTS llm_calls (   -- step 3
     stop_reason         TEXT,
     error               TEXT
 );
+
+-- the cost/error/hour queries read only these columns: without the index SQLite
+-- reads past every stored prompt to reach them (about 150 ms per query by day 3)
+CREATE INDEX IF NOT EXISTS llm_calls_by_tick ON llm_calls (tick, cost_usd, error, purpose, agent);
 """
 
 
@@ -431,6 +435,10 @@ if __name__ == "__main__":
     version = conn.execute("SELECT code_version FROM run_info").fetchone()[0]
     print("code version:", version)
     assert version == "unknown" or version.removesuffix("+changes").isalnum()
+
+    plan = [row[3] for row in conn.execute(
+    "EXPLAIN QUERY PLAN SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls WHERE tick <= 5")]
+    assert any("COVERING INDEX llm_calls_by_tick" in line for line in plan), plan
 
     # change things in every part of the world
     world.clock.advance()

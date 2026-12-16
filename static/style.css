@@ -1,0 +1,324 @@
+/* agentdrift: the page's look. Dark theme.
+   Every id (#...) and class (.…) used here is listed in the element list for index.html. */
+
+/* ---------- colours and fonts, defined once ----------
+   ":root" is the whole page. "--name: value" defines a CSS variable; var(--name) uses it,
+   like a #define in C: change a colour here and it changes everywhere. */
+:root {
+    --bg: #14161a;          /* page background */
+    --panel: #1c1f24;       /* boxes (map, table, tabs) */
+    --panel-2: #23272e;     /* table header, hovered rows, the bar's empty part */
+    --border: #2f343c;
+    --text: #d7dae0;
+    --muted: #8a909c;       /* less important text: ages, tick numbers, labels */
+    --accent: #6aa6ff;      /* the active tab, the hour lines in the logs */
+    --good: #5cc98a;        /* running, a need that is fine */
+    --warn: #e0b453;        /* stopped, retries, fallbacks */
+    --bad: #e5605a;         /* errors, a need that is bad, dead */
+    --sans: system-ui, "Segoe UI", Roboto, sans-serif;      /* the first one the computer has is used */
+    --mono: ui-monospace, Consolas, "Cascadia Mono", monospace;
+    --map-size: 560px;      /* 20 tiles × 28 px */
+}
+
+/* box-sizing: border-box means width/height include the padding and border.
+   Without it, a 560 px box with 10 px padding is really 580 px wide. "*" = every element. */
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;              /* browsers add 8 px around the page by default */
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+}
+
+/* ---------- the page grid ----------
+   Three rows (header, main, status) and two columns (left, right).
+   grid-template-areas draws the grid with names; each box below picks its area by name. */
+#page {
+    display: grid;
+    /* left: at least the map plus its padding, wider if the window allows (for the table);
+       right: at least 380 px for the logs. minmax(min, max); fr = a share of the free space */
+    grid-template-columns: minmax(calc(var(--map-size) + 26px), 1.1fr) minmax(380px, 1fr);
+    grid-template-rows: auto 1fr auto;                          /* header | everything left | status */
+    grid-template-areas:
+        "header header"
+        "left   right"
+        "status status";
+    height: 100vh;          /* exactly the window's height: 100% of the viewport height */
+    gap: 12px;
+    padding: 12px;
+}
+
+#header { grid-area: header; }
+#left   { grid-area: left; }
+#right  { grid-area: right; }
+#status { grid-area: status; }
+
+/* A grid child is never smaller than its content unless told so. min-height: 0 allows it,
+   and that's what lets #left and the log panels scroll instead of making the page taller. */
+#left, #right {
+    min-height: 0;
+}
+
+/* ---------- header: run name, day, time, tick, cost ---------- */
+#header {
+    display: flex;          /* the children in one row */
+    align-items: baseline;  /* text of different sizes lined up on its baseline */
+    gap: 20px;
+    padding: 4px 4px 0;
+}
+#run-name {
+    font-size: 18px;
+    font-weight: 600;
+}
+#header .field {
+    font-family: var(--mono);
+}
+#header .label {
+    color: var(--muted);
+    margin-right: 4px;
+}
+
+/* ---------- left column: map on top, current state below ---------- */
+#left {
+    display: flex;
+    flex-direction: column; /* the children stacked top to bottom */
+    gap: 12px;
+    overflow-y: auto;       /* a small window: this column scrolls on its own */
+}
+
+.box {                      /* the common look of every framed area */
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+}
+
+#map {
+    width: calc(var(--map-size) + 24px);    /* + the box padding on both sides */
+    height: calc(var(--map-size) + 24px);
+    flex-shrink: 0;         /* never squeezed by the table below it */
+    color: var(--muted);    /* only for the placeholder text until 5.7c draws the map */
+}
+
+/* the village line: fire, storage */
+#village {
+    margin: 0 0 10px;
+    color: var(--muted);
+}
+#village .value {
+    color: var(--text);
+    font-family: var(--mono);
+}
+
+/* ---------- the agent table ---------- */
+#agents {
+    width: 100%;
+    border-collapse: collapse;   /* neighbouring cells share one border instead of two */
+}
+#agents th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--muted);
+    background: var(--panel-2);
+    padding: 6px 8px;
+}
+#agents td {
+    padding: 6px 8px;
+    border-top: 1px solid var(--border);
+    vertical-align: middle;
+}
+#agents td.place,
+#agents td.doing {
+    white-space: nowrap;    /* "house → forest" and "eat berries 2/5 min" stay on one line */
+}
+#agents .age {
+    color: var(--muted);
+    margin-left: 4px;
+}
+#agents .progress,
+#agents .hands {
+    font-family: var(--mono);
+    color: var(--muted);
+}
+
+/* asleep: dimmed; dead: crossed out and red */
+#agents tr.asleep td {
+    opacity: 0.55;
+}
+#agents tr.dead td {
+    color: var(--bad);
+    text-decoration: line-through;
+}
+.badge {                    /* the small "asleep" / "dead" label after the name */
+    font-size: 11px;
+    padding: 1px 6px;
+    margin-left: 6px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    color: var(--muted);
+    text-decoration: none;
+    display: inline-block;   /* so the line-through of a dead row doesn't cross the badge */
+}
+
+/* a need: a bar with the number on top of it.
+   .need is the frame; .fill inside it is as wide as the value (app.js sets style.width = "30%"). */
+.need {
+    position: relative;     /* the number (absolute, below) is placed inside this box */
+    width: 64px;
+    height: 18px;
+    background: var(--panel-2);
+    border-radius: 3px;
+    overflow: hidden;       /* the fill's corners stay inside the rounded frame */
+}
+.need .fill {
+    height: 100%;
+    background: #3a6b52;    /* a dark green: fine */
+}
+.need.bad .fill {
+    background: #8a3a37;    /* a dark red: bad (app.js adds the class "bad") */
+}
+.need .value {
+    position: absolute;     /* taken out of the normal flow and put on top of the bar */
+    inset: 0;               /* stretched over the whole frame */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text);
+}
+
+/* ---------- right column: the two tabs ---------- */
+#right {
+    display: flex;
+    flex-direction: column;
+    padding: 0;             /* the panels inside have their own padding */
+    overflow: hidden;
+}
+
+.tabs {
+    display: flex;
+    border-bottom: 1px solid var(--border);
+}
+.tab {
+    background: none;       /* a <button> has a grey browser look by default: removed */
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    font: inherit;          /* the page's font instead of the button default */
+    padding: 10px 16px;
+    cursor: pointer;        /* the hand cursor, like on a link */
+}
+.tab:hover {                /* ":hover" = while the mouse is over it */
+    color: var(--text);
+}
+.tab.active {
+    color: var(--text);
+    border-bottom-color: var(--accent);
+}
+
+.panel {
+    flex: 1;                /* takes all the height left under the tabs */
+    min-height: 0;
+    overflow-y: auto;       /* only the list scrolls, the tabs stay */
+    padding: 8px 12px;
+}
+
+.hidden {                   /* app.js switches tabs by adding/removing this class */
+    display: none;
+}
+
+/* the filter above the activity list */
+.filter {
+    margin-bottom: 8px;
+    color: var(--muted);
+}
+.filter select {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 3px 6px;
+    font: inherit;
+}
+
+/* ---------- the two lists: logs and activity ---------- */
+.list {
+    list-style: none;       /* no bullets or numbers */
+    margin: 0;
+    padding: 0;
+    font-family: var(--mono);
+    font-size: 12.5px;
+}
+.list li {
+    display: flex;
+    gap: 10px;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--border);
+}
+.list .time {
+    color: var(--muted);
+    flex-shrink: 0;
+}
+.list .tick {
+    color: var(--muted);
+    flex-shrink: 0;
+    min-width: 5ch;         /* "ch" = the width of one "0": the tick numbers line up */
+    text-align: right;
+}
+.list .who {
+    flex-shrink: 0;
+    min-width: 4ch;
+    font-weight: 600;
+}
+.list .text {
+    overflow-wrap: anywhere;   /* a very long word breaks instead of widening the column */
+}
+.list .reason {
+    display: block;
+    color: var(--muted);
+}
+
+/* one colour per kind of log line */
+.log-hour .text          { color: var(--accent); }
+.log-api_error .text     { color: var(--bad); }
+.log-invalid_answer .text,
+.log-fallback .text      { color: var(--warn); }
+
+/* activity kinds: speech in quotes and italic, notes and summaries marked */
+.act-speech .text        { font-style: italic; }
+.act-speech .text::before { content: "\201C"; }    /* “ before the text, added by CSS */
+.act-speech .text::after  { content: "\201D"; }    /* ” after it */
+.act-note .text::before   { content: "note: "; color: var(--muted); }
+.act-summary .text::before { content: "summary: "; color: var(--muted); }
+.act-summary              { background: var(--panel-2); }
+
+/* ---------- status line ---------- */
+#status {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    font-family: var(--mono);
+}
+#status-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;     /* a square with fully rounded corners = a circle */
+    background: var(--muted);
+}
+#status-dot.running  { background: var(--good); }
+#status-dot.stopped  { background: var(--warn); }
+#status-dot.finished { background: var(--accent); }
+#status-dot.offline  { background: var(--bad); }     /* the server isn't reachable */
+#warnings {
+    margin-left: auto;      /* pushes it to the right end of the line */
+    color: var(--muted);
+}
+#warnings.has-warnings {
+    color: var(--warn);
+}

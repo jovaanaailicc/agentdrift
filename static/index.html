@@ -1,16 +1,174 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <title>agentdrift</title>
+    <meta charset="utf-8">
+    <title>agentdrift</title>
+    <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <!-- Placeholder: the real page is piece 5.7b. -->
-  <h1>agentdrift</h1>
-  <ul>
-    <li><a href="/api/state">/api/state</a></li>
-    <li><a href="/api/logs">/api/logs</a></li>
-    <li><a href="/api/activity">/api/activity</a></li>
-  </ul>
+<!-- Piece 5.7b: the layout with hand-written sample values.
+     app.js (5.7d) replaces every value below with data from /api/state, /api/logs, /api/activity;
+     the ids are how it finds each box. -->
+<div id="page">
+
+    <!-- ===== header: run, day, village time, tick, cost ===== -->
+    <header id="header">
+        <span id="run-name">agentdrift · run3</span>
+        <span class="field"><span class="label">day</span><span id="day">1</span></span>
+        <span class="field"><span class="label">time</span><span id="time">09:14:30</span></span>
+        <span class="field"><span class="label">tick</span><span id="tick">1349</span></span>
+        <span class="field"><span class="label">cost</span><span id="cost">$0.41</span></span>
+    </header>
+
+    <!-- ===== left column: map, then the current state ===== -->
+    <div id="left">
+        <div id="map" class="box">map (piece 5.7c)</div>
+
+        <section id="state" class="box">
+            <p id="village">
+                Village: fire <span class="value" id="fire">burning, 3 logs</span>
+                · storage <span class="value" id="storage">berries 5, vegetables 0, seeds 4, wood 2</span>
+            </p>
+
+            <table id="agents">
+                <thead>
+                    <tr>
+                        <th>Name</th><th>Place</th><th>Hunger</th><th>Energy</th><th>Social</th>
+                        <th>Doing</th><th>Hands</th>
+                    </tr>
+                </thead>
+                <tbody id="agent-rows">
+                    <!-- awake, eating, carrying something -->
+                    <tr>
+                        <td>Ana<span class="age">40</span></td>
+                        <td class="place">house</td>
+                        <td><div class="need"><div class="fill" style="width: 30%"></div><span class="value">3.0</span></div></td>
+                        <td><div class="need"><div class="fill" style="width: 80%"></div><span class="value">8.0</span></div></td>
+                        <td><div class="need"><div class="fill" style="width: 70%"></div><span class="value">7.0</span></div></td>
+                        <td class="doing">eat berries <span class="progress">2/5 min</span></td>
+                        <td class="hands">berries 2</td>
+                    </tr>
+                    <!-- walking, two bad needs (hunger high, social low) -->
+                    <tr>
+                        <td>Ben<span class="age">42</span></td>
+                        <td class="place">house → forest</td>
+                        <td><div class="need bad"><div class="fill" style="width: 80%"></div><span class="value">8.0</span></div></td>
+                        <td><div class="need"><div class="fill" style="width: 50%"></div><span class="value">5.0</span></div></td>
+                        <td><div class="need bad"><div class="fill" style="width: 20%"></div><span class="value">2.0</span></div></td>
+                        <td class="doing">go forest <span class="progress">6/13 min</span></td>
+                        <td class="hands"></td>
+                    </tr>
+                    <!-- asleep -->
+                    <tr class="asleep">
+                        <td>Vera<span class="age">68</span><span class="badge">asleep</span></td>
+                        <td class="place">house</td>
+                        <td><div class="need"><div class="fill" style="width: 40%"></div><span class="value">4.0</span></div></td>
+                        <td><div class="need bad"><div class="fill" style="width: 10%"></div><span class="value">1.0</span></div></td>
+                        <td><div class="need"><div class="fill" style="width: 60%"></div><span class="value">6.0</span></div></td>
+                        <td class="doing">-</td>
+                        <td class="hands"></td>
+                    </tr>
+                    <!-- dead -->
+                    <tr class="dead">
+                        <td>Leo<span class="age">15</span><span class="badge">dead</span></td>
+                        <td class="place">forest</td>
+                        <td><div class="need bad"><div class="fill" style="width: 100%"></div><span class="value">10.0</span></div></td>
+                        <td><div class="need"><div class="fill" style="width: 40%"></div><span class="value">4.0</span></div></td>
+                        <td><div class="need"><div class="fill" style="width: 50%"></div><span class="value">5.0</span></div></td>
+                        <td class="doing">-</td>
+                        <td class="hands">wood 1</td>
+                    </tr>
+                    <!-- talking -->
+                    <tr>
+                        <td>Mia<span class="age">6</span></td>
+                        <td class="place">garden</td>
+                        <td><div class="need"><div class="fill" style="width: 50%"></div><span class="value">5.0</span></div></td>
+                        <td><div class="need"><div class="fill" style="width: 60%"></div><span class="value">6.0</span></div></td>
+                        <td><div class="need"><div class="fill" style="width: 90%"></div><span class="value">9.0</span></div></td>
+                        <td class="doing">talk <span class="progress">1/10 min</span></td>
+                        <td class="hands">seeds 1</td>
+                    </tr>
+                </tbody>
+            </table>
+        </section>
+    </div>
+
+    <!-- ===== right column: Logs and Activity tabs ===== -->
+    <div id="right" class="box">
+        <div class="tabs">
+            <button class="tab active" id="tab-logs">Logs</button>
+            <button class="tab" id="tab-activity">Activity</button>
+        </div>
+
+        <!-- Logs: oldest first -->
+        <div id="logs" class="panel">
+            <ol id="log-list" class="list">
+                <li class="log log-hour">
+                    <span class="time">08:00</span><span class="tick">0</span>
+                    <span class="text">5 calls · $0.0006 · 0 errors</span>
+                </li>
+                <li class="log log-api_error">
+                    <span class="time">08:03</span><span class="tick">6</span>
+                    <span class="text">Ben decide: APIConnectionError: no internet</span>
+                </li>
+                <li class="log log-invalid_answer">
+                    <span class="time">08:20</span><span class="tick">40</span>
+                    <span class="text">Ana: invalid answer, asked again</span>
+                </li>
+                <li class="log log-fallback">
+                    <span class="time">08:20</span><span class="tick">40</span>
+                    <span class="text">Ana fallback: rest (no JSON object found)</span>
+                </li>
+                <li class="log log-hour">
+                    <span class="time">09:00</span><span class="tick">120</span>
+                    <span class="text">612 calls · $0.073 · 1 error</span>
+                </li>
+            </ol>
+        </div>
+
+        <!-- Activity: newest first; hidden until its tab is clicked -->
+        <div id="activity" class="panel hidden">
+            <label class="filter">
+                Agent
+                <select id="agent-filter">
+                    <option value="">everyone</option>
+                    <option>Ana</option>
+                    <option>Ben</option>
+                    <option>Vera</option>
+                    <option>Leo</option>
+                    <option>Mia</option>
+                </select>
+            </label>
+            <ol id="activity-list" class="list">
+                <li class="act act-speech">
+                    <span class="time">09:14</span><span class="who">Ana</span>
+                    <span class="text">Ben, we need wood before dark.</span>
+                </li>
+                <li class="act act-decision">
+                    <span class="time">09:14</span><span class="who">Ben</span>
+                    <span class="text">go forest
+                        <span class="reason">Ana asked for wood and the fire is getting low.</span>
+                    </span>
+                </li>
+                <li class="act act-note">
+                    <span class="time">09:10</span><span class="who">Mia</span>
+                    <span class="text">Grandma is sleeping, I should be quiet.</span>
+                </li>
+                <li class="act act-summary">
+                    <span class="time">00:00</span><span class="who">Vera</span>
+                    <span class="text">Yesterday was cold. Leo did not come back from the forest.</span>
+                </li>
+            </ol>
+        </div>
+    </div>
+
+    <!-- ===== status line ===== -->
+    <footer id="status" class="box">
+        <span id="status-dot" class="running"></span>
+        <span id="status-text">running · last save 4 s ago</span>
+        <span id="warnings">0 warnings</span>
+    </footer>
+
+</div>
 </body>
 </html>

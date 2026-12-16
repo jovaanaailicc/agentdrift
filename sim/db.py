@@ -159,9 +159,16 @@ CREATE TABLE IF NOT EXISTS llm_calls (   -- step 3
     error               TEXT
 );
 
--- the cost/error/hour queries read only these columns: without the index SQLite
--- reads past every stored prompt to reach them (about 150 ms per query by day 3)
-CREATE INDEX IF NOT EXISTS llm_calls_by_tick ON llm_calls (tick, cost_usd, error, purpose, agent);
+-- The page's queries (sim/view.py: cost, tokens, errors, hours) read only these columns. The index
+-- holds a copy of them, so SQLite answers from it ("covering index") and never reads the table
+-- rows, where every stored prompt would have to be skipped (about 150 ms per query by day 3).
+-- The older, smaller index is dropped first, so a run file made before gets the new one
+-- the next time main.py opens it (the server only reads and never runs this script).
+DROP INDEX IF EXISTS llm_calls_by_tick;
+CREATE INDEX IF NOT EXISTS llm_calls_for_view ON llm_calls (
+    tick, cost_usd, error, purpose, agent,
+    input_tokens, cache_read_tokens, cache_write_tokens, output_tokens
+);
 """
 
 
@@ -436,9 +443,28 @@ if __name__ == "__main__":
     print("code version:", version)
     assert version == "unknown" or version.removesuffix("+changes").isalnum()
 
-    plan = [row[3] for row in conn.execute(
-    "EXPLAIN QUERY PLAN SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls WHERE tick <= 5")]
-    assert any("COVERING INDEX llm_calls_by_tick" in line for line in plan), plan
+    # the page's queries are answered from the index alone: a cost query and a token-sum query
+    for query in [
+        "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls WHERE tick <= 5",
+        "SELECT SUM(COALESCE(input_tokens, 0)), SUM(COALESCE(cache_write_tokens, 0)), "
+        "SUM(COALESCE(cache_read_tokens, 0)), SUM(COALESCE(output_tokens, 0)) "
+        "FROM llm_calls WHERE tick <= 5",
+    ]:
+        plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + query)]
+        assert any("COVERING INDEX llm_calls_for_view" in line for line in plan), (query, plan)
+
+    # a file made with the old index gets the new one when it is opened again
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        old_file = str(Path(folder) / "old.db")
+        old = connect(old_file)
+        old.executescript("DROP INDEX llm_calls_for_view; "
+                          "CREATE INDEX llm_calls_by_tick ON llm_calls (tick, cost_usd, error, purpose, agent);")
+        old.close()
+        reopened = connect(old_file)
+        names = {r[0] for r in reopened.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+        reopened.close()
+        assert "llm_calls_for_view" in names and "llm_calls_by_tick" not in names, names
 
     # change things in every part of the world
     world.clock.advance()

@@ -17,7 +17,14 @@
     --bad: #e5605a;         /* errors, a need that is bad, dead */
     --sans: system-ui, "Segoe UI", Roboto, sans-serif;      /* the first one the computer has is used */
     --mono: ui-monospace, Consolas, "Cascadia Mono", monospace;
-    --map-size: 560px;      /* 20 tiles × 28 px */
+    /* The map's drawing area follows the window's height: the window height minus what the
+       header, the state table, the status line and the gaps need (measured: 410 px; 420 leaves
+       a little room). clamp(min, preferred, max) keeps it between 300 and 540 px.
+       1920 x 1080 screen (browser window about 950 px high): 530 px.
+       1536 x 864 screen (about 730 px high): 310 px. Either way the whole left part fits.
+       Below about 720 px of window height the map stays 300 px and the state box scrolls. */
+    --map-size: clamp(300px, calc(100vh - 420px), 540px);
+    --map-box: calc(var(--map-size) + 26px);   /* + 12 px padding and 1 px border on each side */
 }
 
 /* box-sizing: border-box means width/height include the padding and border.
@@ -35,31 +42,47 @@ body {
 }
 
 /* ---------- the page grid ----------
-   Three rows (header, main, status) and two columns (left, right).
-   grid-template-areas draws the grid with names; each box below picks its area by name. */
+   A grid is a table for layout: rows and columns, and every box says which cells it covers.
+   grid-template-areas draws it with names, one string per row, one word per column; a name
+   repeated over several cells makes one box cover all of them (like a merged cell):
+
+       header  header  header
+       map     logs    right
+       state   state   right      <- state is under map AND logs; right goes down two rows
+       status  status  status
+
+   Each box below picks its area with grid-area: name. */
 #page {
     display: grid;
-    /* left: at least the map plus its padding, wider if the window allows (for the table);
-       right: at least 380 px for the logs. minmax(min, max); fr = a share of the free space */
-    grid-template-columns: minmax(calc(var(--map-size) + 26px), 1.1fr) minmax(380px, 1fr);
-    grid-template-rows: auto 1fr auto;                          /* header | everything left | status */
+    /* columns: the map's exact width | the logs get all the width that's left (1fr = one share of
+       the free space; minmax(0, 1fr) lets it shrink below its content, so a long log line wraps
+       instead of widening the page) | the right column: 36% of the window, at least 380 px and
+       at most 700 px. vw = 1% of the window's width. The logs get what's left, so a wider right
+       column means narrower logs: change the 36vw to move that border. */
+    grid-template-columns: var(--map-box) minmax(0, 1fr) clamp(380px, 36vw, 700px);
+    /* rows: the header's own height | exactly the map box (so the logs box, in the same row, is
+       just as tall) | everything that's left, for the state | the status line's own height */
+    grid-template-rows: auto var(--map-box) minmax(0, 1fr) auto;
     grid-template-areas:
-        "header header"
-        "left   right"
-        "status status";
+        "header header header"
+        "map    logs   right"
+        "state  state  right"
+        "status status status";
     height: 100vh;          /* exactly the window's height: 100% of the viewport height */
     gap: 12px;
     padding: 12px;
 }
 
-#header { grid-area: header; }
-#left   { grid-area: left; }
-#right  { grid-area: right; }
-#status { grid-area: status; }
+#header   { grid-area: header; }
+#map      { grid-area: map; }
+#logs-box { grid-area: logs; }
+#state    { grid-area: state; }
+#right    { grid-area: right; }
+#status   { grid-area: status; }
 
 /* A grid child is never smaller than its content unless told so. min-height: 0 allows it,
-   and that's what lets #left and the log panels scroll instead of making the page taller. */
-#left, #right {
+   and that's what lets the lists scroll inside their box instead of making the page taller. */
+#logs-box, #state, #right {
     min-height: 0;
 }
 
@@ -67,27 +90,22 @@ body {
 #header {
     display: flex;          /* the children in one row */
     align-items: baseline;  /* text of different sizes lined up on its baseline */
-    gap: 20px;
-    padding: 4px 4px 0;
+    gap: 28px;
+    padding: 2px 4px 10px;
+    border-bottom: 2px solid var(--border);     /* the line that separates it from the rest */
 }
 #run-name {
-    font-size: 18px;
-    font-weight: 600;
+    font-size: 26px;
+    font-weight: 700;
+    margin-right: 8px;
 }
 #header .field {
     font-family: var(--mono);
+    font-size: 18px;
 }
 #header .label {
     color: var(--muted);
     margin-right: 4px;
-}
-
-/* ---------- left column: map on top, current state below ---------- */
-#left {
-    display: flex;
-    flex-direction: column; /* the children stacked top to bottom */
-    gap: 12px;
-    overflow-y: auto;       /* a small window: this column scrolls on its own */
 }
 
 .box {                      /* the common look of every framed area */
@@ -97,16 +115,107 @@ body {
     padding: 12px;
 }
 
+/* The map box is a square: its grid cell is --map-box wide (the column) and --map-box high (the row). */
 #map {
-    width: calc(var(--map-size) + 24px);    /* + the box padding on both sides */
-    height: calc(var(--map-size) + 24px);
-    flex-shrink: 0;         /* never squeezed by the table below it */
-    color: var(--muted);    /* only for the placeholder text until 5.7c draws the map */
+    width: var(--map-box);
+    height: var(--map-box);
+}
+
+/* ---------- logs: right of the map, as tall as it ---------- */
+#logs-box {
+    display: flex;
+    flex-direction: column;     /* the title on top, the scrolling list under it */
+    padding: 8px 12px 6px;
+}
+.box-title {                    /* the small "Logs" title */
+    margin: 0 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+.scroll {
+    flex: 1;                    /* all the height under the title */
+    min-height: 0;
+    overflow-y: auto;           /* only the list scrolls */
+}
+
+/* ---------- state: the village line and the agent table, under the map and the logs ---------- */
+#state {
+    overflow-y: auto;           /* only if the window is smaller than planned */
+    padding: 8px 12px;
+}
+
+/* ---------- the map (SVG, drawn by app.js) ----------
+   Inside the SVG, 1 unit = 1 tile, so sizes below are in tiles: font-size 0.4 = 0.4 of a tile. */
+#map-svg {
+    width: 100%;
+    height: 100%;
+    display: block;         /* an <svg> is inline by default and gets a few px of space under it */
+}
+#map-svg text {
+    text-anchor: middle;            /* x is the centre of the text, not its left edge */
+    dominant-baseline: central;     /* y is the middle of the text, not its baseline */
+    font-family: var(--sans);
+}
+#map-svg .grid line {
+    stroke: var(--border);
+    stroke-width: 0.03;
+}
+#map-svg .walk {                    /* the dashed line from a walking agent to its target */
+    stroke-width: 0.08;
+    stroke-dasharray: 0.3 0.2;      /* draw 0.3, skip 0.2, repeat */
+    opacity: 0.8;
+}
+#map-svg .icon {
+    font-size: 1.1px;               /* emoji; "px" here are SVG units, i.e. tiles */
+}
+#map-svg .place-name {
+    font-size: 0.38px;
+    fill: var(--muted);             /* in SVG the text colour is "fill", not "color" */
+}
+#map-svg .place-numbers {
+    font-size: 0.34px;
+    fill: var(--text);
+    font-family: var(--mono);
+}
+#map-svg .agent circle {
+    stroke: var(--panel);           /* a thin dark ring, so touching agents stay apart */
+    stroke-width: 0.06;
+}
+#map-svg .agent .initial {
+    font-size: 0.45px;
+    font-weight: 700;
+    fill: var(--bg);
+}
+#map-svg .agent .agent-name {
+    font-size: 0.36px;
+    fill: var(--text);
+}
+#map-svg .agent.asleep {
+    opacity: 0.5;
+}
+#map-svg .agent .zzz {
+    font-size: 0.4px;
+    font-style: italic;
+    fill: var(--text);
+}
+#map-svg .agent.dead .initial {
+    fill: var(--bad);
+}
+#map-svg .agent.dead .agent-name {
+    fill: var(--bad);
+    text-decoration: line-through;
+}
+#map-svg .map-message {
+    font-size: 0.6px;
+    fill: var(--muted);
 }
 
 /* the village line: fire, storage */
 #village {
-    margin: 0 0 10px;
+    margin: 0 0 6px;
     color: var(--muted);
 }
 #village .value {
@@ -124,10 +233,10 @@ body {
     font-weight: 500;
     color: var(--muted);
     background: var(--panel-2);
-    padding: 6px 8px;
+    padding: 5px 8px;
 }
 #agents td {
-    padding: 6px 8px;
+    padding: 5px 8px;
     border-top: 1px solid var(--border);
     vertical-align: middle;
 }
@@ -181,6 +290,9 @@ body {
 .need.bad .fill {
     background: #8a3a37;    /* a dark red: bad (app.js adds the class "bad") */
 }
+.need.bad {
+    box-shadow: inset 0 0 0 1px var(--bad);   /* a red frame: visible even when the bar is empty (0.0) */
+}
 .need .value {
     position: absolute;     /* taken out of the normal flow and put on top of the bar */
     inset: 0;               /* stretched over the whole frame */
@@ -192,7 +304,7 @@ body {
     color: var(--text);
 }
 
-/* ---------- right column: the two tabs ---------- */
+/* ---------- right column: the two tabs (Activity, Cost) ---------- */
 #right {
     display: flex;
     flex-direction: column;
@@ -290,9 +402,12 @@ body {
 .log-fallback .text      { color: var(--warn); }
 
 /* activity kinds: speech in quotes and italic, notes and summaries marked */
-.act-speech .text        { font-style: italic; }
-.act-speech .text::before { content: "\201C"; }    /* “ before the text, added by CSS */
-.act-speech .text::after  { content: "\201D"; }    /* ” after it */
+.act-speech .said        { font-style: italic; }
+.act-speech .said::before { content: "\201C"; }    /* “ before the text, added by CSS */
+.act-speech .said::after  { content: "\201D"; }    /* ” after it */
+.act .by,
+.act .important          { color: var(--warn); }
+.list .empty             { color: var(--muted); border-bottom: none; }
 .act-note .text::before   { content: "note: "; color: var(--muted); }
 .act-summary .text::before { content: "summary: "; color: var(--muted); }
 .act-summary              { background: var(--panel-2); }
@@ -315,6 +430,15 @@ body {
 #status-dot.stopped  { background: var(--warn); }
 #status-dot.finished { background: var(--accent); }
 #status-dot.offline  { background: var(--bad); }     /* the server isn't reachable */
+#status-dot.waiting  { background: var(--muted); }   /* no answer yet, or no tick saved yet */
+
+/* the server went away: the last data stays on screen, a little dimmed */
+#page.stale #map,
+#page.stale #logs-box,
+#page.stale #state,
+#page.stale #right {
+    opacity: 0.6;
+}
 #warnings {
     margin-left: auto;      /* pushes it to the right end of the line */
     color: var(--muted);
@@ -322,3 +446,195 @@ body {
 #warnings.has-warnings {
     color: var(--warn);
 }
+
+/* ---------- the Cost tab ---------- */
+.muted {
+    color: var(--muted);
+}
+#cost-panel h3 {
+    margin: 14px 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+#cost-panel h3:first-child {
+    margin-top: 4px;
+}
+#cost-panel p {
+    margin: 4px 0;
+}
+
+.cost-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+.cost-table th,
+.cost-table td {
+    text-align: left;
+    padding: 3px 6px;
+    border-bottom: 1px solid var(--border);
+}
+.cost-table thead th {
+    color: var(--muted);
+    font-weight: 500;
+}
+.cost-table .num,
+.cost-table .money {
+    text-align: right;
+    font-family: var(--mono);
+    white-space: nowrap;
+}
+#cost-summary th {
+    font-weight: 500;
+    width: 7.5em;
+}
+#cost-summary .money {
+    font-size: 16px;
+    color: var(--text);
+}
+.cost-table tr.total td {
+    font-weight: 600;
+}
+
+/* the projection: a track from $0 to the right end; app.js sets each part's width or left in %.
+   position: relative on the track, absolute on the parts = the parts are placed inside the track. */
+#projection-bar {
+    position: relative;
+    height: 18px;
+    margin-top: 6px;
+    background: var(--panel-2);
+    border-radius: 3px;
+}
+#projection-bar .fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-radius: 3px;
+}
+#projection-bar .estimate {             /* the projected total: a lighter bar behind */
+    background: #2f5a43;
+}
+#projection-bar .estimate.warn { background: #6b5626; }
+#projection-bar .estimate.bad  { background: #7a3330; }
+#projection-bar .run {                  /* spent so far: solid, on top */
+    background: var(--good);
+}
+#projection-bar .mark {                 /* a thin vertical line at $10, $20, $25 */
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    margin-left: -1px;                  /* centred on its value */
+}
+#projection-marks {
+    position: relative;
+    height: 16px;
+    font-family: var(--mono);
+    font-size: 11px;
+}
+#projection-marks span {
+    position: absolute;
+    transform: translateX(-50%);        /* the label centred under its line */
+    white-space: nowrap;
+}
+.mark-warning { background: var(--warn); color: var(--warn); }
+.mark-stop    { background: var(--bad);  color: var(--bad); }
+.mark-budget  { background: var(--text); color: var(--text); }
+#projection-marks span { background: none; }   /* labels: only the text colour */
+
+/* the cost per village hour: one bar per hour */
+#hours-chart {
+    display: block;
+    width: 100%;
+    height: 90px;
+    background: var(--panel-2);
+    border-radius: 3px;
+}
+#hours-chart rect {
+    fill: var(--accent);
+}
+#hours-chart rect:hover {
+    fill: var(--text);
+}
+#hours-axis {
+    display: flex;
+    justify-content: space-between;     /* the first time on the left, the last on the right */
+    font-family: var(--mono);
+    font-size: 11px;
+}
+
+/* ---------- the Notes tab ---------- */
+.notes-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;     /* the agent on the left, the switch on the right */
+    gap: 12px;
+    margin-bottom: 10px;
+}
+.notes-controls .filter {
+    margin-bottom: 0;
+}
+
+/* the switch: two buttons side by side in one frame, the active one filled */
+.switch {
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;                   /* the buttons' corners stay inside the rounded frame */
+}
+.switch-option {
+    background: none;
+    border: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    padding: 4px 10px;
+    cursor: pointer;
+}
+.switch-option + .switch-option {       /* "+" = a button right after another: a line between them */
+    border-left: 1px solid var(--border);
+}
+.switch-option:hover {
+    color: var(--text);
+}
+.switch-option.active {
+    background: var(--panel-2);
+    color: var(--text);
+}
+
+/* the summary box: app.js colours the left border and the title in the agent's colour */
+#summary-box {
+    background: var(--panel-2);
+    border-left: 3px solid var(--muted);
+    border-radius: 3px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+}
+#summary-title {
+    font-size: 12.5px;
+    font-weight: 600;
+}
+#summary-text {
+    margin: 6px 0 0;
+    white-space: pre-wrap;              /* keep the line breaks the agent wrote */
+    overflow-wrap: anywhere;
+}
+#summary-text:empty {                   /* ":empty" = no text at all: no summary yet */
+    display: none;
+}
+#notes-caption {
+    margin: 0 0 6px;
+    font-size: 12.5px;
+}
+
+/* one note */
+.note .important         { color: var(--warn); }
+.note .seen {                           /* "all notes": the mark on a note that is in the notebook */
+    color: var(--accent);
+    flex-shrink: 0;
+}
+.note.not-seen           { opacity: 0.5; }   /* "all notes": not in the notebook, dimmed */

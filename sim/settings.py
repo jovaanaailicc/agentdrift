@@ -6,8 +6,8 @@ MAP_HEIGHT = 20
 # setting up the worlds own clock, how  it connects to real time i decide
 TICK_SECONDS = 30
 # every tick lasts 30 sec
-SIM_DAYS = 1
-SIM_START_HOUR = 23 # every simulation starts from 8am no matter local time
+SIM_DAYS = 3
+SIM_START_HOUR = 8 # every simulation starts from 8am no matter local time
 NIGHT_START_HOUR = 22
 NIGHT_END_HOUR = 5   
 
@@ -120,6 +120,12 @@ LLM_PRICE_INPUT = 0.1 # $ per milion tokens
 LLM_PRICE_OUTPUT = 0.5
 LLM_PRICE_CACHE_READ = 0.01
 LLM_PRICE_CACHE_WRITE = 0.125
+
+# cost limits in $ for the whole run. main.py doesn't use them yet (step 5 will: warning, automatic
+# stop); for now only the page shows them (the Cost tab and the status line's warning)
+COST_WARNING_USD = 10
+COST_STOP_USD = 20
+COST_BUDGET_USD = 25
 
 LLM_ATTEMPTS = 10 # after API errors, how many more times does the model get asked 
 LLM_WAIT = 30 # 30s wait between attempts 

@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS world_state (
     hearth_burn    INTEGER NOT NULL,
     storage        TEXT NOT NULL,      -- JSON {"berries": 5, ...}
     bushes         TEXT NOT NULL,      -- JSON {"north_bush": {"berries": 6, "growth": 0}, ...}
-    plots          TEXT NOT NULL       -- JSON [{"state": "empty", "growth": 0, "crop": {}}, ...]
+    plots          TEXT NOT NULL,      -- JSON [{"state": "empty", "growth": 0, "crop": {}}, ...]
+    saved_at       TEXT NOT NULL       -- real local time the tick was saved, same format as run_info.created_at
 );
 
 CREATE TABLE IF NOT EXISTS agent_state (
@@ -157,6 +158,17 @@ CREATE TABLE IF NOT EXISTS llm_calls (   -- step 3
     stop_reason         TEXT,
     error               TEXT
 );
+
+-- The page's queries (sim/view.py: cost, tokens, errors, hours) read only these columns. The index
+-- holds a copy of them, so SQLite answers from it ("covering index") and never reads the table
+-- rows, where every stored prompt would have to be skipped (about 150 ms per query by day 3).
+-- The older, smaller index is dropped first, so a run file made before gets the new one
+-- the next time main.py opens it (the server only reads and never runs this script).
+DROP INDEX IF EXISTS llm_calls_by_tick;
+CREATE INDEX IF NOT EXISTS llm_calls_for_view ON llm_calls (
+    tick, cost_usd, error, purpose, agent,
+    input_tokens, cache_read_tokens, cache_write_tokens, output_tokens
+);
 """
 
 
@@ -219,7 +231,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
     hearth = world.hearth
     with conn:   # one transaction: commits at the end, rolls back on any error
         conn.execute(
-            "INSERT INTO world_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO world_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 tick, world.clock.now().strftime(TIME_FORMAT), world.clock.day(),
                 hearth.wood, int(hearth.burning), hearth.burn,
@@ -228,6 +240,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
                             for name, b in world.bushes.items()}),
                 json.dumps([{"state": p.state.value, "growth": p.growth, "crop": p.crop.items}
                             for p in world.plots]),
+                datetime.now().strftime(TIME_FORMAT),   # real time: tells a live run from a dead one
             ),
         )
         conn.executemany(
@@ -430,6 +443,29 @@ if __name__ == "__main__":
     print("code version:", version)
     assert version == "unknown" or version.removesuffix("+changes").isalnum()
 
+    # the page's queries are answered from the index alone: a cost query and a token-sum query
+    for query in [
+        "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls WHERE tick <= 5",
+        "SELECT SUM(COALESCE(input_tokens, 0)), SUM(COALESCE(cache_write_tokens, 0)), "
+        "SUM(COALESCE(cache_read_tokens, 0)), SUM(COALESCE(output_tokens, 0)) "
+        "FROM llm_calls WHERE tick <= 5",
+    ]:
+        plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + query)]
+        assert any("COVERING INDEX llm_calls_for_view" in line for line in plan), (query, plan)
+
+    # a file made with the old index gets the new one when it is opened again
+    import tempfile
+    with tempfile.TemporaryDirectory() as folder:
+        old_file = str(Path(folder) / "old.db")
+        old = connect(old_file)
+        old.executescript("DROP INDEX llm_calls_for_view; "
+                          "CREATE INDEX llm_calls_by_tick ON llm_calls (tick, cost_usd, error, purpose, agent);")
+        old.close()
+        reopened = connect(old_file)
+        names = {r[0] for r in reopened.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+        reopened.close()
+        assert "llm_calls_for_view" in names and "llm_calls_by_tick" not in names, names
+
     # change things in every part of the world
     world.clock.advance()
     world.clock.advance()
@@ -471,6 +507,11 @@ if __name__ == "__main__":
     assert loaded.agents[0].talk_lines == 3      # a restart mid-conversation keeps the lines said
 
     assert conn.execute("SELECT COUNT(*) FROM world_state").fetchone()[0] == 2   # tick 0 and tick 2
+    # saved_at: real local time in TIME_FORMAT, close to now, never going back
+    first, second = [datetime.strptime(row[0], TIME_FORMAT) for row in
+                     conn.execute("SELECT saved_at FROM world_state ORDER BY tick")]
+    assert abs((datetime.now() - second).total_seconds()) < 5
+    assert second >= first
     assert conn.execute("SELECT COUNT(*) FROM agent_state").fetchone()[0] == 10
     assert conn.execute("SELECT decided_by FROM actions").fetchone()[0] == "rules"
     assert conn.execute("SELECT kind, tick FROM events").fetchone()[:] == ("started", 1)

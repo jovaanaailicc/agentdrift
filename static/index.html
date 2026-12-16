@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>agentdrift</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<!-- The boxes of the page, empty: app.js fills every one of them from /api/state, /api/logs,
+     /api/activity, /api/cost and /api/memory every 3 s, and finds each one by its id.
+     Where each box goes on the screen is decided in style.css (#page, grid-template-areas),
+     not by the order here. -->
+<div id="page">
+
+    <!-- ===== header: run, day, village time, tick, cost ===== -->
+    <header id="header">
+        <span id="run-name">agentdrift</span>
+        <span class="field"><span class="label">day</span><span id="day">-</span></span>
+        <span class="field"><span class="label">time</span><span id="time">-</span></span>
+        <span class="field"><span class="label">tick</span><span id="tick">-</span></span>
+        <span class="field"><span class="label">cost</span><span id="cost">-</span></span>
+    </header>
+
+    <!-- ===== map ===== -->
+    <div id="map" class="box">
+        <!-- viewBox: the drawing's own units are tiles. -0.6 / 21.2 leave a margin around the
+             20 x 20 tiles, so names at the edge (the forest is at 18, 18) aren't cut off.
+             The SVG scales to whatever size the box has. app.js (drawMap) fills it from /api/state. -->
+        <svg id="map-svg" viewBox="-0.6 -0.6 21.2 21.2"></svg>
+    </div>
+
+    <!-- ===== logs, right of the map: oldest first ===== -->
+    <section id="logs-box" class="box">
+        <h2 class="box-title">Logs</h2>
+        <div id="logs" class="scroll">
+            <ol id="log-list" class="list"></ol>
+        </div>
+    </section>
+
+    <!-- ===== current state, under the map and the logs ===== -->
+    <section id="state" class="box">
+        <p id="village">
+            Village: fire <span class="value" id="fire">-</span>
+            · storage <span class="value" id="storage">-</span>
+        </p>
+
+        <table id="agents">
+            <thead>
+                <tr>
+                    <th>Name</th><th>Place</th><th>Hunger</th><th>Energy</th><th>Social</th>
+                    <th>Doing</th><th>Hands</th>
+                </tr>
+            </thead>
+            <tbody id="agent-rows"></tbody>
+        </table>
+    </section>
+
+    <!-- ===== right column: Activity, Cost and Notes tabs ===== -->
+    <div id="right" class="box">
+        <div class="tabs">
+            <button class="tab active" id="tab-activity">Activity</button>
+            <button class="tab" id="tab-cost">Cost</button>
+            <button class="tab" id="tab-notes">Notes</button>
+        </div>
+
+        <!-- Activity: newest first -->
+        <div id="activity" class="panel">
+            <label class="filter">
+                Agent
+                <select id="agent-filter">
+                    <option value="">everyone</option>   <!-- app.js adds one option per agent -->
+                </select>
+            </label>
+            <ol id="activity-list" class="list"></ol>
+        </div>
+
+        <!-- Cost: hidden until its tab is clicked; loaded from /api/cost only while it is open -->
+        <div id="cost-panel" class="panel hidden">
+            <p id="cost-message" class="muted">loading…</p>
+
+            <div id="cost-body" class="hidden">     <!-- shown once the first answer arrived -->
+                <h3>Spent</h3>
+                <table class="cost-table" id="cost-summary">
+                    <tr><th>last step</th><td id="cost-last-step" class="money">-</td>
+                        <td class="muted">the step that led to this tick</td></tr>
+                    <tr><th>this session</th><td id="cost-session" class="money">-</td>
+                        <td id="cost-session-note" class="muted">-</td></tr>
+                    <tr><th>whole run</th><td id="cost-run" class="money">-</td><td></td></tr>
+                </table>
+
+                <h3>Projection</h3>
+                <p id="projection-text" class="muted">-</p>
+                <!-- a bar from $0 to a bit over the budget; app.js places the fills and the 3 marks -->
+                <div id="projection-bar">
+                    <div id="projection-estimate" class="fill estimate"></div>
+                    <div id="projection-run" class="fill run"></div>
+                </div>
+                <div id="projection-marks"></div>    <!-- the $10 / $20 / $25 labels under the bar -->
+
+                <h3>Cost per village hour</h3>
+                <p id="hours-text" class="muted">-</p>
+                <!-- the bars: one per hour. preserveAspectRatio="none": the drawing stretches to the
+                     box's width and height, so there's no text inside it (text would stretch too) -->
+                <svg id="hours-chart" preserveAspectRatio="none"></svg>
+                <div id="hours-axis" class="muted"><span id="hours-first"></span><span id="hours-last"></span></div>
+
+                <h3>Tokens</h3>
+                <table class="cost-table">
+                    <thead><tr><th>type</th><th class="num">tokens</th><th class="num">cost</th></tr></thead>
+                    <tbody id="token-rows"></tbody>
+                </table>
+                <p id="cache-text" class="muted">-</p>
+
+                <h3>By purpose</h3>
+                <table class="cost-table">
+                    <thead><tr><th>purpose</th><th class="num">calls</th><th class="num">cost</th></tr></thead>
+                    <tbody id="purpose-rows"></tbody>
+                </table>
+
+                <h3>By agent</h3>
+                <table class="cost-table">
+                    <thead><tr><th>agent</th><th class="num">calls</th><th class="num">cost</th></tr></thead>
+                    <tbody id="agent-cost-rows"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Notes: one agent's memory; hidden until its tab is clicked, loaded from /api/memory
+             only while it is open -->
+        <div id="notes-panel" class="panel hidden">
+            <div class="notes-controls">
+                <label class="filter">
+                    Agent
+                    <select id="notes-agent"></select>   <!-- app.js adds one option per agent -->
+                </label>
+                <!-- the switch: two buttons, the active one is marked; app.js reads data-mode -->
+                <div class="switch">
+                    <button class="switch-option active" data-mode="sees">what it sees</button>
+                    <button class="switch-option" data-mode="all">all notes</button>
+                </div>
+            </div>
+
+            <!-- the newest midnight summary -->
+            <div id="summary-box">
+                <div id="summary-title" class="muted">-</div>
+                <p id="summary-text"></p>
+            </div>
+
+            <p id="notes-caption" class="muted"></p>
+            <ol id="notes-list" class="list"></ol>
+        </div>
+    </div>
+
+    <!-- ===== status line ===== -->
+    <footer id="status" class="box">
+        <span id="status-dot" class="waiting"></span>
+        <span id="status-text">connecting…</span>
+        <span id="warnings"></span>
+    </footer>
+
+</div>
+
+<!-- at the end of <body>: every element above exists when app.js runs -->
+<script src="/static/app.js"></script>
+</body>
+</html>

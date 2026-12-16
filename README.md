@@ -11,8 +11,6 @@ Five family members live in a 20×20 village with a house, berry bushes, a garde
 ## status
 step 5 in progress: evaluation of results
 
-
-
 <!-- NEW DRAFT BELOW: everything above this line is the original text, unchanged -->
 
 <!--
@@ -45,6 +43,7 @@ from project root folder: python main.py
 
 ```
 main.py            run loop: ticks, saving, live cost output
+server.py          Flask server for the web page (only reads the run file)
 requirements.txt
 sim/
   settings.py      every number of the world and the model in one place
@@ -64,12 +63,12 @@ sim/
   db.py            SQLite schema, saving and loading runs
   comment.py       add or list comments in a run file
   display.py       terminal map and status table
+  view.py          read-only queries for the web page
+static/            the web page: index.html, style.css, app.js
 runs/              run databases (not committed)
 ```
 
 -->
-
-
 ### prerequisites
 
 - Python 3.14 (the version used during development)
@@ -119,6 +118,23 @@ python main.py
 
 You will see the village map in the terminal (a capital letter per agent, lowercase when asleep), a status table, and after every tick the tick's cost and the total cost so far. The run is saved in `runs/runN.db`. If the newest run isn't finished, it is continued instead of starting a new one.
 
+### web page
+
+To watch a run in the browser, start the server in a second terminal (it can run while `main.py` is still writing):
+
+```bash
+python server.py                  # shows the newest runs/runN.db
+python server.py runs/run3.db     # or a specific run
+```
+
+Then open http://127.0.0.1:5000. The page shows the village map, the logs, the agents' current state, and three tabs:
+
+- **Activity:** what each agent did and said
+- **Cost:** cost of the last step, the session and the whole run, tokens, cache savings, cost per purpose, per agent and per hour, and a projection for the whole run against the cost limits
+- **Notes:** one agent's memory: its newest midnight summary and its notes (what it sees in its notebook, or all of them)
+
+The server only reads the run file. Its own request log is at http://127.0.0.1:5000/api/server-logs.
+
 ## usage
 
 All settings are in [`sim/settings.py`](sim/settings.py). The ones you will change most:
@@ -126,12 +142,13 @@ All settings are in [`sim/settings.py`](sim/settings.py). The ones you will chan
 | Setting | Current value | Meaning |
 |---|---|---|
 | `BRAIN` | `"ai"` | `"ai"` = Claude decides, `"rules"` = no API calls, free |
-| `SIM_DAYS` | `1` | how many simulated days a run lasts |
-| `SIM_START_HOUR` | `23` | the hour a run starts at |
+| `SIM_DAYS` | `3` | how many simulated days a run lasts |
+| `SIM_START_HOUR` | `8` | the hour a run starts at |
 | `TICK_SECONDS` | `30` | simulated seconds per tick |
 | `REAL_TIME` | `False` | `True` waits 30 real seconds between ticks |
 | `LLM_MODEL` | `"claude-haiku-5-5"` | the model each agent uses |
 | `LLM_ATTEMPTS`, `LLM_WAIT` | `10`, `30` | retries after temporary API errors, and seconds between them |
+| `COST_WARNING_USD`, `COST_STOP_USD`, `COST_BUDGET_USD` | `10`, `20`, `25` | cost limits for the whole run in $; for now only the page shows them, `main.py` doesn't use them yet |
 
 Add your own comment to a run file (for example what you changed before that run), or list its comments:
 
@@ -155,6 +172,7 @@ main.py  ->  tick()  ->  for each agent: needs update -> decide -> step
 
 - **Prompt layout:** rules (same for everyone) → personality → summary → notebook → current situation. Cache breakpoints sit after the first parts, so only the situation is new input each turn.
 - **Asleep agents** are asked only once per simulated hour, and dead agents cost nothing.
+- **Web page:** `server.py` (Flask) answers `/api/state`, `/api/logs`, `/api/activity`, `/api/cost` and `/api/memory` for any saved tick (`?tick=N`). It gets everything from `sim/view.py`, a read-only layer that only SELECTs from the run file; `static/` holds the page (`index.html`, `style.css`, `app.js`).
 - **Failures:** an unreadable answer is retried once with a note, then the rules brain decides. A permanent API error, or too many temporary ones, stops the run safely (`ModelUnavailable`); run again to continue.
 
 
@@ -165,6 +183,8 @@ Each module in `sim/` has its own checks that run when you start it directly, fo
 ```bash
 python -m sim.actions
 python -m sim.db
+python -m sim.view
+python server.py --test
 ```
 
 Note: `python -m sim.llm` makes **3 real API calls** (it needs the key and costs a little).

@@ -220,6 +220,7 @@ main.py  ->  tick()  ->  for each agent: needs update -> decide -> step
 - **Prompt layout:** rules (same for everyone) → personality → summary → notebook → current situation. Cache breakpoints sit after the first parts, so only the situation is new input each turn.
 - **Asleep agents** are asked only once per simulated hour, and dead agents cost nothing.
 - **Web page:** `server.py` (Flask) answers `/api/state`, `/api/logs`, `/api/activity`, `/api/cost` and `/api/memory` for any saved tick (`?tick=N`). It gets everything from `sim/view.py`, a read-only layer that only SELECTs from the run file; `static/` holds the page (`index.html`, `style.css`, `app.js`).
+- **Measurements:** `/api/metrics` answers every measurement of the run (`metrics/collect.py`) as JSON, with when and in how many seconds it was calculated and the tick it describes. The server keeps the newest result in memory (never in the run file) and calculates it again only when the run has new ticks and the result is older than 5 minutes; `?refresh=1` skips the 5 minutes.
 - **Failures:** an unreadable answer is retried once with a note, then the rules brain decides. A permanent API error, or too many temporary ones, stops the run safely (`ModelUnavailable`); run again to continue.
 
 

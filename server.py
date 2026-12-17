@@ -2,6 +2,7 @@
 
 Without a path it shows the newest runs/runN.db. It only reads: every request opens the file
 read-only, and the simulation (python main.py) can keep writing to it at the same time (WAL).
+/api/metrics (metrics/collect.py) is slow, so its newest result per file is kept in memory.
 Tests: python server.py --test
 """
 import re
@@ -16,7 +17,10 @@ from pathlib import Path
 from flask import Flask, Response, g, got_request_exception, request
 from werkzeug.exceptions import HTTPException
 
+from metrics.base import load_run, tick_time
+from metrics.collect import collect
 from sim import settings, view
+from sim.clock import TIME_FORMAT
 from sim.runfile import newest_run, open_read_only   # opening the database (shared with metrics/)
 
 # Flask(__name__): the app looks for its "static" folder next to this file, wherever it's started from
@@ -121,6 +125,86 @@ def _read(work):
         conn.close()
 
 
+# --- /api/metrics: measurements kept in memory ---
+# collect() takes seconds on a 3-day run, so the newest result per run file is kept here (never in
+# the file) and calculated again only when the run has new ticks and the result is old enough.
+# The debug reloader starts a new process when the code changes: the kept results are lost then.
+# The other routes never take these locks, so they keep answering while a calculation runs.
+METRICS_SECONDS = 300            # a stored result younger than this is sent again even if the run has new ticks
+
+_metrics: dict[str, dict] = {}                  # resolved run path -> {"result", "tick", "done"}, the newest only
+_metrics_locks: dict[str, threading.Lock] = {}  # resolved run path -> its own lock: one calculation at a time
+_metrics_guard = threading.Lock()               # guards the two dicts (held only to read or replace an entry)
+
+
+def _metrics_clock() -> float:
+    """The clock for a result's age (the tests replace it)."""
+    return time.monotonic()
+
+
+def _metrics_lock(key: str) -> threading.Lock:
+    """The lock of one run file, made on first use."""
+    with _metrics_guard:
+        return _metrics_locks.setdefault(key, threading.Lock())
+
+
+def _stored_metrics(key: str) -> dict | None:
+    with _metrics_guard:
+        return _metrics.get(key)
+
+
+def _store_metrics(key: str, entry: dict) -> None:
+    """Replace the file's entry with a new one; an entry is never changed after it is stored."""
+    with _metrics_guard:
+        _metrics[key] = entry
+
+
+def _refresh() -> bool:
+    """?refresh=1: don't send a stored result only because it is young. Missing or 0: False; else 400."""
+    text = request.args.get("refresh")
+    if text is None or text == "0":
+        return False
+    if text == "1":
+        return True
+    raise ApiError(400, f"refresh must be 0 or 1, got {text!r}")
+
+
+def _saved_steps(conn: sqlite3.Connection) -> int:
+    """The run's newest tick (cheap: no measurement). 404 if the file has no saved step yet."""
+    run = load_run(conn)
+    if run is None or run.latest_tick == 0:
+        raise ApiError(404, "no saved steps yet")
+    return run.latest_tick
+
+
+def _fresh_enough(entry: dict | None, latest: int, refresh: bool, now: float) -> bool:
+    """A stored result can be sent: the run has no newer tick, or (without refresh) it is young."""
+    return entry is not None and (latest <= entry["tick"]
+                                  or (not refresh and now - entry["done"] < METRICS_SECONDS))
+
+
+def _calculate_metrics(path: str) -> dict:
+    """Every measurement of the run, with when and how fast it was calculated and the tick it describes.
+    One read-only connection for all of it. The tests replace this function."""
+    conn = open_read_only(path)
+    try:
+        run = load_run(conn)
+        if run is None or run.latest_tick == 0:
+            raise ApiError(404, "no saved steps yet")
+        started = time.perf_counter()
+        result = collect(conn, run)
+        seconds = time.perf_counter() - started
+    finally:
+        conn.close()
+    server_log(f"metrics {Path(path).name}: tick {run.latest_tick} in {seconds:.1f} s")
+    return {
+        "calculated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "seconds": round(seconds, 2),
+        "tick": run.latest_tick,
+        "sim_time": tick_time(run, run.latest_tick).strftime(TIME_FORMAT),
+    } | result
+
+
 # --- routes: @app.get("/url") makes Flask call the function for GET requests to that URL ---
 
 @app.get("/")
@@ -195,6 +279,27 @@ def api_memory():
             raise ApiError(400, f"unknown agent {agent!r}")
         return view.memory(conn, tick, agent, limit)
     return _read(work)
+
+
+@app.get("/api/metrics")
+def api_metrics():
+    """Every measurement of the run (metrics/collect.py), kept in memory: see METRICS_SECONDS.
+    ?refresh=1: calculate again if the run has new ticks, however young the stored result is."""
+    refresh = _refresh()                                   # 400 before anything is read
+    path = str(Path(app.config["DB_PATH"]).resolve())      # the key
+    asked_at = _metrics_clock()                            # before anything else: see "finished while it waited"
+    latest = _read(_saved_steps)                           # 404 without saved steps, 500 for a broken file
+    entry = _stored_metrics(path)
+    if _fresh_enough(entry, latest, refresh, asked_at):
+        return entry["result"]                             # no lock: nothing to wait for
+    with _metrics_lock(path):                              # one calculation per file at a time
+        entry = _stored_metrics(path)
+        if entry is not None and (entry["done"] >= asked_at
+                                  or _fresh_enough(entry, latest, refresh, _metrics_clock())):
+            return entry["result"]                         # finished while this request waited: fresh for it
+        result = _calculate_metrics(path)                  # if it raises, nothing is stored
+        _store_metrics(path, {"result": result, "tick": result["tick"], "done": _metrics_clock()})
+        return result
 
 
 @app.get("/api/server-logs")
@@ -488,7 +593,224 @@ def _tests() -> None:
         lines = client.get("/api/server-logs").text.splitlines()
         assert len(lines) == SERVER_LOG_LINES and lines[-1].endswith(f"filler {SERVER_LOG_LINES + 4}")
 
+        _metrics_tests(folder)
+
+    # --- importing the server (and metrics/) doesn't load the API client ---
+    check = ("import server, sys; bad = {'anthropic', 'sim.llm'} & set(sys.modules); "
+             "sys.exit(f'loaded {bad}' if bad else 0)")
+    started = subprocess.run([sys.executable, "-c", check], cwd=Path(__file__).resolve().parent,
+                             capture_output=True, text=True, timeout=60)
+    assert started.returncode == 0, started
+
     print("all server tests passed")
+
+
+def _metrics_tests(folder: Path) -> None:
+    """/api/metrics, with a fake clock (never a real timer) and the calculation counted or replaced."""
+    from sim import db
+    from metrics.sample import add_steps, make_run
+
+    real_calculate, real_clock = _calculate_metrics, _metrics_clock
+    now = [0.0]                                        # the fake clock: the tests move it by hand
+    calls: list[str] = []                              # one entry per calculation, its path
+
+    def counted(path: str) -> dict:
+        calls.append(path)
+        return real_calculate(path)
+
+    def use(calculate) -> None:
+        """Swap the module's own functions: the route looks them up by name when it runs."""
+        globals()["_calculate_metrics"] = calculate
+        with _metrics_guard:
+            _metrics.clear()
+            _metrics_locks.clear()
+
+    def run_file(name: str, steps: int):
+        path = folder / name
+        writer = db.connect(str(path))
+        world = make_run(writer, name=name.removesuffix(".db"), steps=steps)
+        writer.close()
+        return path, world
+
+    def more_steps(path: Path, world, steps: int) -> None:
+        writer = db.connect(str(path))
+        add_steps(writer, world, steps)
+        writer.close()
+
+    def get(client, path: Path, query: str = ""):
+        app.config["DB_PATH"] = str(path)
+        return client.get("/api/metrics" + query)
+
+    FIRST = ["calculated_at", "seconds", "tick", "sim_time"]
+    a, world_a = run_file("metrics_a.db", 120)
+    b, _ = run_file("metrics_b.db", 60)
+    snapshot0, _ = run_file("metrics_z.db", 0)
+    before = {b: b.read_bytes(), snapshot0: snapshot0.read_bytes()}      # never written again
+    client = app.test_client()
+    globals()["_metrics_clock"] = lambda: now[0]
+    try:
+        # --- first call calculates; the second is the stored one ---
+        use(counted)
+        r = get(client, a)
+        assert r.status_code == 200, r.json
+        assert list(r.json)[:4] == FIRST and r.json["tick"] == 120 and len(calls) == 1
+        assert list(r.json)[4:] == ["run", "days", "agents", "measurements", "errors", "limits", "legend"]
+        assert isinstance(r.json["seconds"], float) and r.json["seconds"] == round(r.json["seconds"], 2)
+        first = r.json
+        assert get(client, a).json == first and len(calls) == 1
+
+        # --- new ticks, but young: stored; old: calculated again ---
+        more_steps(a, world_a, 10)
+        now[0] += 100
+        assert get(client, a).json["calculated_at"] == first["calculated_at"] and len(calls) == 1
+        now[0] += METRICS_SECONDS
+        r = get(client, a)
+        assert r.json["tick"] == 130 and len(calls) == 2
+
+        # --- refresh=1: new ticks -> calculated, however young; no new ticks -> stored ---
+        more_steps(a, world_a, 10)
+        now[0] += 1
+        r = get(client, a, "?refresh=1")
+        assert r.status_code == 200 and r.json["tick"] == 140 and len(calls) == 3
+        assert get(client, a, "?refresh=1").json == r.json and len(calls) == 3
+        more_steps(a, world_a, 10)
+        assert get(client, a, "?refresh=0").json["tick"] == 140 and len(calls) == 3   # young: stored
+        for bad in ["", "2", "true", "yes"]:
+            r = get(client, a, f"?refresh={bad}")
+            assert r.status_code == 400 and list(r.json) == ["error"], (bad, r.status_code, r.json)
+        assert len(calls) == 3
+
+        # --- two run files: each its own result ---
+        r = get(client, b)
+        assert r.status_code == 200 and r.json["tick"] == 60 and len(calls) == 4
+        assert get(client, a).json["tick"] == 140 and len(calls) == 4         # A's stored result
+        assert get(client, b).json == r.json and len(calls) == 4
+        assert len(_metrics) == 2
+
+        # --- the real collect(): the same as calling it directly; sim_time as saved ---
+        conn = open_read_only(a)
+        try:
+            run = load_run(conn)
+            direct = collect(conn, run)
+            saved_time = conn.execute("SELECT sim_time FROM world_state WHERE tick = ?",
+                                      (run.latest_tick,)).fetchone()[0]
+        finally:
+            conn.close()
+        use(counted)
+        r = get(client, a)
+        assert r.json["tick"] == run.latest_tick == 150 and r.json["sim_time"] == saved_time
+        assert {key: value for key, value in r.json.items() if key not in FIRST} == direct
+
+        # --- errors: nothing calculated, nothing stored ---
+        use(counted)
+        calls.clear()
+        empty = folder / "metrics_empty.db"
+        db.connect(str(empty)).close()                       # tables, no rows
+        zero = folder / "metrics_zero.db"
+        zero.touch()                                         # no tables at all
+        for path in [snapshot0, empty, zero]:
+            r = get(client, path)
+            assert r.status_code == 404 and list(r.json) == ["error"], (path, r.status_code, r.json)
+        not_db = folder / "metrics.txt"
+        not_db.write_text("not a database " * 100)
+        print("expected: Flask prints the traceback of a file that isn't a database:")
+        r = get(client, not_db)
+        assert r.status_code == 500 and list(r.json) == ["error"], (r.status_code, r.data)
+        assert calls == [] and _metrics == {}
+
+        # --- a failed calculation isn't stored: the next request tries again ---
+        def fails_once(path: str) -> dict:
+            calls.append(path)
+            if len(calls) == 1:
+                raise RuntimeError("a broken calculation")
+            return real_calculate(path)
+
+        use(fails_once)
+        print("expected: Flask prints the traceback of a broken calculation:")
+        r = get(client, a)
+        assert r.status_code == 500 and list(r.json) == ["error"] and _metrics == {}
+        r = get(client, a)
+        assert r.status_code == 200 and len(calls) == 2
+
+        # --- two requests at once for one file: one calculation, both get it ---
+        # The fake calculation for A blocks until the test sets `release`, so the test decides the order.
+        # SignallingLock stands in for A's lock only to tell the test that the second request has
+        # reached the lock and is waiting there: without it the test would have to sleep and hope.
+        started, release, second_arrived = threading.Event(), threading.Event(), threading.Event()
+
+        def blocking(path: str) -> dict:
+            calls.append(path)
+            result = real_calculate(path)                     # A's tick is read before the new one comes
+            if path == str(a.resolve()):
+                started.set()
+                assert release.wait(10), "the test never released the calculation"
+            return result
+
+        class SignallingLock:
+            def __init__(self):
+                self.lock = threading.Lock()
+                self.entered = 0
+
+            def __enter__(self):
+                with _metrics_guard:
+                    self.entered += 1
+                    if self.entered == 2:
+                        second_arrived.set()
+                self.lock.acquire()
+                return self
+
+            def __exit__(self, *exc):
+                self.lock.release()
+
+        use(blocking)
+        calls.clear()
+        with _metrics_guard:
+            _metrics_locks[str(a.resolve())] = SignallingLock()
+        answers: dict[str, object] = {}
+
+        def ask(name: str, query: str) -> None:
+            answers[name] = app.test_client().get("/api/metrics" + query)     # each thread its own client
+
+        now[0] = 0.0
+        app.config["DB_PATH"] = str(a)
+        first_thread = threading.Thread(target=ask, args=("first", ""))
+        first_thread.start()
+        assert started.wait(10), "the first request never started calculating"
+        state = client.get("/api/state")                      # other routes don't wait
+        assert state.status_code == 200, state.json
+        assert get(client, b).status_code == 200              # another file doesn't wait either
+        more_steps(a, world_a, 1)                             # a new tick while A is being calculated
+        now[0] = 10.0
+        app.config["DB_PATH"] = str(a)
+        second_thread = threading.Thread(target=ask, args=("second", "?refresh=1"))
+        second_thread.start()
+        assert second_arrived.wait(10), "the second request never reached the lock"
+        now[0] = 20.0
+        release.set()
+        first_thread.join(30)
+        second_thread.join(30)
+        assert not first_thread.is_alive() and not second_thread.is_alive()
+        one, two = answers["first"], answers["second"]
+        assert one.status_code == 200 and two.status_code == 200, (one.json, two.json)
+        assert one.json["calculated_at"] == two.json["calculated_at"] and one.json["tick"] == two.json["tick"]
+        assert one.json["tick"] == 150                        # the new tick came while it waited
+        assert calls.count(str(a.resolve())) == 1 and calls.count(str(b.resolve())) == 1, calls
+        now[0] = 30.0
+        later = get(client, a, "?refresh=1")                  # asked after it finished: new tick -> again
+        assert later.json["tick"] == 151 and calls.count(str(a.resolve())) == 2
+
+        # --- the run files were only read (A since its last write, the others since they were made) ---
+        before[a] = a.read_bytes()
+        use(counted)
+        for path in [a, b, snapshot0]:
+            get(client, path, "?refresh=1")
+        assert all(path.read_bytes() == data for path, data in before.items())
+    finally:
+        globals()["_calculate_metrics"], globals()["_metrics_clock"] = real_calculate, real_clock
+        with _metrics_guard:
+            _metrics.clear()
+            _metrics_locks.clear()
+    print("all metrics route tests passed")
 
 
 if __name__ == "__main__":

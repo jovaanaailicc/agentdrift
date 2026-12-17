@@ -15,14 +15,15 @@ from pathlib import Path
 
 from sim import settings
 from sim.runfile import newest_run, open_read_only
-from metrics import errors
+from metrics import errors, personality
 from metrics.base import Run, agent_days, days, load_run
 
 NO_DATA = "no data"
 NO_DATA_LEGEND = f'"{NO_DATA}" = the agent was dead that whole day.'
 NOTHING = "-"                                      # a share or average with nothing to divide by
 NOTHING_LEGEND = f'"{NOTHING}" = nothing to count.'
-_NOTHING_CELL = re.compile(r"(^|\()-(\)|,|$)")     # "-", "0 (-)", "(-, ...": not the - in a date
+# "-", "0 (-)", "(-, ...", "- per h, - words": a - on its own, not the - in a date
+_NOTHING_CELL = re.compile(r"(^|\(|\s)-(\)|,|\s|$)")
 
 
 # --- helpers for every section ---
@@ -138,8 +139,67 @@ def cost_section(conn: sqlite3.Connection, run: Run) -> list[str]:
     return lines + [""] + table(header, rows)
 
 
+def per_day_tables(conn: sqlite3.Connection, run: Run, title: str, result: dict,
+                   columns: list[str], cells) -> list[str]:
+    """One table per day: agents as rows, then "family"; `columns` as columns. cells(day dict) -> one
+    text per column. A "no data" day shows "no data" in the first column."""
+    def row(entry: dict) -> list[str]:
+        return [NO_DATA] + [""] * (len(columns) - 1) if entry["no_data"] else cells(entry)
+
+    lines: list[str] = []
+    for i, d in enumerate(days(conn, run)):
+        rows = [[name] + row(per_day[i]) for name, per_day in result["agents"].items()]
+        rows.append(["family"] + row(result["family"][i]))
+        lines += table([f"{title}, {day_header(d)}"] + columns, rows) + [""]
+    return lines[:-1]                              # tables separated by one empty line
+
+
+def time_profile_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    names = list(personality.CATEGORIES)
+    return per_day_tables(conn, run, "time profile", personality.time_profile(conn, run), names,
+                          lambda d: [percent(d["shares"][name]) for name in names])
+
+
+def speech_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    def cell(d):                                   # "3.2 per h, 8 words"
+        per_hour = NOTHING if d["per_hour"] is None else f"{d['per_hour']:.1f}"
+        words = NOTHING if d["average_words"] is None else f"{d['average_words']:.0f}"
+        return f"{per_hour} per h, {words} words"
+    return per_day_table(conn, run, "speech", personality.speech(conn, run), cell)
+
+
+def food_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    try:
+        result = personality.food(conn, run)
+    except personality.ReplayError as error:       # print why instead of the table; the rest goes on
+        return [f"food: {error}"]
+
+    def whom(total: int, people: dict) -> str:     # "3 (Mia 2, Leo 1)", most first
+        if not people:
+            return str(total)
+        ordered = sorted(people.items(), key=lambda pair: (-pair[1], pair[0]))
+        return f"{total} ({', '.join(f'{name} {n}' for name, n in ordered)})"
+
+    return per_day_tables(conn, run, "food", result, ["into storage", "from storage", "given", "received"],
+                          lambda d: [str(d["into_storage"]), str(d["from_storage"]),
+                                     whom(d["given"], d["given_to"]), whom(d["received"], d["received_from"])])
+
+
+def meals_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    try:
+        result = personality.meals(conn, run)
+    except personality.ReplayError as error:
+        return [f"selfish meals: {error}"]
+
+    def cell(d):                                   # "2 of 9 (22%)"
+        part = NOTHING if d["share"] is None else f"{d['share']:.0%}"
+        return f"{d['selfish']} of {d['meals']} ({part})"
+    return per_day_table(conn, run, "selfish meals", result, cell)
+
+
 SECTIONS = [title_section, days_section, awake_section, invalid_section, fallbacks_section,
-            impossible_section, abandoned_section, stuck_section, cost_section]
+            impossible_section, abandoned_section, stuck_section, cost_section,
+            time_profile_section, speech_section, food_section, meals_section]
 
 
 # --- the command ---
@@ -193,6 +253,9 @@ def _tests() -> None:
     assert table(["a", "bb"], [["xxx", "1"]]) == ["a     bb", "xxx   1"]
     assert table(["a"], [[NO_DATA]])[-1] == NO_DATA_LEGEND
     assert table(["a"], [["2 (died 17:20)"]])[-1] != NO_DATA_LEGEND
+    assert table(["a", "b"], [["x", "2026-12-16 08:00"]]) == ["a   b", "x   2026-12-16 08:00"]   # a date's - isn't "-"
+    for cell in ["-", "0 (-)", "- per h, - words", "1 (-, 2 cut off)"]:
+        assert table(["a", "b"], [["x", cell]])[-1] == NOTHING_LEGEND, cell
 
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
@@ -224,11 +287,38 @@ def _tests() -> None:
             assert (NO_DATA_LEGEND in t) == any(NO_DATA in line for line in t[1:] if line != NO_DATA_LEGEND), t
         titles = [t[0].split("   ")[0].strip() for t in tables[2:]]
         assert titles == ["awake hours", "invalid answers", "fallbacks", "impossible choices", "abandoned actions",
-                          "stuck: loops (4+ same)", "stuck: idle (30+ min)", "cost", "tokens (family)"], titles
+                          "stuck: loops (4+ same)", "stuck: idle (30+ min)", "cost", "tokens (family)",
+                          "time profile, day 1 (24 h)", "time profile, day 2 (3.5 h, unfinished)", "speech",
+                          "food, day 1 (24 h)", "food, day 2 (3.5 h, unfinished)", "selfish meals"], titles
         invalid = next(t for t in tables if t[0].startswith("invalid answers"))
         assert invalid[1].split()[:3] == ["Ana", "0", "(-)"] and invalid[-1] == NOTHING_LEGEND   # no model calls
         assert next(t for t in tables if t[0].startswith("tokens"))[1].split() == ["input", "0", "0"]
+        profile = next(t for t in tables if t[0].startswith("time profile, day 1"))
+        assert profile[0].split()[-7:] == list(personality.CATEGORIES)
+        assert profile[1].split()[-1] == "100.0%"                 # nobody does anything here: all idle
+        speech = next(t for t in tables if t[0].startswith("speech"))
+        assert "0.0 per h, - words" in speech[1] and speech[-1] == NOTHING_LEGEND
+        food = next(t for t in tables if t[0].startswith("food, day 2"))
+        assert food[1].split() == ["Ana", "0", "0", "0", "0"] and NO_DATA in food[5]   # Mia: no data
+        meals = next(t for t in tables if t[0].startswith("selfish meals"))
+        assert "0 of 0 (-)" in meals[1]
         assert path.read_bytes() == before                     # only read
+
+        # a food replay that fails: food and meals print the error instead, every other section still prints
+        def thief(world, log):
+            if log.step == 3:
+                world.storage.add("berries", 2)               # the storage changes without an event
+
+        broken = folder / "broken.db"
+        writer = db.connect(str(broken))
+        make_run(writer, name="broken", steps=10, fill=thief)
+        writer.close()
+        text = report(broken)
+        blocks = text.split("\n\n")
+        assert any(b.startswith("food: food replay at step 3") for b in blocks), text
+        assert any(b.startswith("selfish meals: food replay at step 3") for b in blocks), text
+        assert any(b.startswith("cost") for b in blocks) and any(b.startswith("speech") for b in blocks)
+        assert any(b.startswith("time profile, day 1") for b in blocks)
 
         # the command itself, as a separate program: the same text, exit code 0
         done = command(str(path))

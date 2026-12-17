@@ -8,8 +8,13 @@ db.start_run, then db.save_tick once per step. No model, no API calls.
 fill(world, log) is called once per step, just before the snapshot is saved:
 - world: set the state the snapshot should show (agent(world, "Mia").dead = True ...).
   world.clock.ticks is the snapshot's number, log.step (= ticks - 1) the step's.
-- log: what happened during the step, saved with it: log.decide(...), log.event(...), log.call(...).
+- log: what happened during the step, saved with it: log.decide(...), log.event(...), log.call(...),
+  log.say(...).
 Nothing else a real step does is saved unless a test adds it.
+
+play(conn, world, steps, choose) instead runs the steps through the real rules, the way main.tick()
+does without a model: needs change, body_rules(), then step() with the action choose() returns.
+setup(world) in make_run changes the world before snapshot 0 is saved.
 """
 import sqlite3
 from collections.abc import Callable
@@ -19,7 +24,7 @@ from datetime import datetime
 
 from sim import db, settings
 from sim.action import Action, Decision
-from sim.actions import Event
+from sim.actions import CONTINUE, HOUSE, Event, Message, body_rules, needs_decision, step
 from sim.agent import Agent
 from sim.world import World, create_world
 
@@ -33,11 +38,17 @@ class StepLog:
     decisions: list[Decision] = field(default_factory=list)
     events: list[Event] = field(default_factory=list)
     calls: list[tuple] = field(default_factory=list)        # llm_calls rows, see call()
+    messages: list[Message] = field(default_factory=list)
 
     def decide(self, agent: str, action: str, target: str | None = None, by: str = "ai",
-               reason: str = "") -> None:
+               reason: str = "", amount: int = 1, to: str | None = None) -> None:
         """One decision (an actions row). by: "ai", "rules" or "fallback"."""
-        self.decisions.append(Decision(self.step, agent, Action(action, target), decided_by=by, reason=reason))
+        self.decisions.append(Decision(self.step, agent, Action(action, target, amount, to),
+                                       decided_by=by, reason=reason))
+
+    def say(self, agent: str, text: str, listeners: tuple[str, ...] = ()) -> None:
+        """One line said during this step; listeners () = nobody heard it."""
+        self.messages.append(Message(self.step, agent, list(listeners), text))
 
     def event(self, agent: str, kind: str, action: str, detail: str = "") -> None:
         """One event; save_tick turns its seconds back into this step's tick."""
@@ -86,12 +97,16 @@ def agent(world: World, name: str) -> Agent:
 
 def make_run(conn: sqlite3.Connection, start: str = "2026-12-16 08:00:00", steps: int = 0,
              fill: Fill | None = None, seconds: int | None = None,
-             name: str = "sample", brain: str = "ai") -> World:
+             name: str = "sample", brain: str = "ai",
+             setup: Callable[[World], None] | None = None) -> World:
     """A run starting at `start` (village clock, TIME_FORMAT) with `steps` saved steps.
-    seconds: the run's own TICK_SECONDS (None = today's settings.py). Returns the world, for add_steps."""
+    seconds: the run's own TICK_SECONDS (None = today's settings.py). setup(world): changes the
+    world before snapshot 0 is saved. Returns the world, for add_steps or play."""
     with tick_seconds(seconds):
         world = create_world()
         world.clock.start_time = datetime.fromisoformat(start)
+        if setup is not None:
+            setup(world)
         db.start_run(conn, world, name=name, brain=brain)
     add_steps(conn, world, steps, fill, seconds)
     return world
@@ -106,9 +121,50 @@ def add_steps(conn: sqlite3.Connection, world: World, steps: int,
             world.clock.advance()
             if fill is not None:
                 fill(world, log)
-            db.save_tick(conn, world, log.decisions, log.events)
+            db.save_tick(conn, world, log.decisions, log.events, log.messages)
             if log.calls:
                 save_calls(conn, log.calls)
+
+
+# choose(world, agent, step) -> an Action, (Action, "fallback"), or None (= continue)
+Choose = Callable[[World, Agent, int], Action | tuple[Action, str] | None]
+
+
+def play(conn: sqlite3.Connection, world: World, steps: int, choose: Choose,
+         seconds: int | None = None) -> None:
+    """Run `steps` steps through the real rules, like main.tick() with a brain that is choose():
+    every living agent's needs change, body_rules() (dying, collapsing), then, if the agent decides
+    this step, step() with the chosen action; then bushes, plots and hearth; then the step is saved.
+    A decision row is saved for every agent that decides (decided_by "ai", or the given one)."""
+    with tick_seconds(seconds):
+        for _ in range(steps):
+            now = world.clock.ticks
+            decisions: list[Decision] = []
+            events: list[Event] = []
+            for a in world.agents:
+                if a.dead:
+                    continue
+                a.update(settings.TICK_SECONDS, fire_burning=world.hearth.burning and a.place == HOUSE)
+                events.extend(body_rules(a, world))
+                if a.dead:
+                    continue
+                action = Action(CONTINUE)
+                if needs_decision(a, world):
+                    chosen = choose(world, a, now)
+                    by = "ai"
+                    if isinstance(chosen, tuple):
+                        chosen, by = chosen
+                    if chosen is not None:
+                        action = chosen
+                    decisions.append(Decision(now, a.name, action, decided_by=by))
+                events.extend(step(a, action, world, settings.TICK_SECONDS))
+            for bush in world.bushes.values():
+                bush.update(settings.TICK_SECONDS)
+            for plot in world.plots:
+                plot.update(settings.TICK_SECONDS)
+            world.hearth.update(settings.TICK_SECONDS)
+            world.clock.advance()
+            db.save_tick(conn, world, decisions, events)
 
 
 if __name__ == "__main__":
@@ -146,4 +202,32 @@ if __name__ == "__main__":
     add_steps(conn, world, 2, seconds=60)
     assert conn.execute("SELECT MAX(tick), MAX(sim_time) FROM world_state").fetchone()[:] == (
         6, "2026-12-16 23:51:00")
+
+    # log.say: saved as messages, tagged with the step; () = nobody heard it
+    conn = db.connect(":memory:")
+    make_run(conn, steps=2, fill=lambda w, log: log.say("Ana", f"line {log.step}", ("Ben",) if log.step else ()))
+    assert [tuple(r) for r in conn.execute("SELECT tick, speaker, listeners, text FROM messages ORDER BY id")] == [
+        (0, "Ana", "[]", "line 0"), (1, "Ana", '["Ben"]', "line 1")]
+
+    # setup + play: the real rules. Ana starts with 3 berries in hands (snapshot 0 shows them),
+    # chooses store at step 0; 60 s at 30 s ticks: finished in step 1, the berries in storage at snapshot 2
+    conn = db.connect(":memory:")
+    world = make_run(conn, setup=lambda w: agent(w, "Ana").carrying.add("berries", 3))
+    assert '"berries": 3' in conn.execute("SELECT carrying FROM agent_state WHERE tick = 0 AND agent = 'Ana'").fetchone()[0]
+
+    def store_once(world: World, a: Agent, step_number: int):
+        if a.name == "Ana" and step_number == 0:
+            return Action("store", "berries", 3)
+        if a.name == "Ben" and step_number == 0:
+            return Action("rest"), "fallback"
+        return None
+
+    play(conn, world, 3, store_once)
+    rows = [tuple(r) for r in conn.execute("SELECT tick, agent, kind, action FROM events WHERE agent = 'Ana' ORDER BY id")]
+    assert rows[:2] == [(0, "Ana", "started", "store"), (1, "Ana", "finished", "store")], rows
+    storage = [r[0] for r in conn.execute("SELECT storage FROM world_state ORDER BY tick")]
+    assert '"berries"' not in storage[1] and '"berries": 3' in storage[2], storage
+    by = dict(conn.execute("SELECT agent, decided_by FROM actions WHERE tick = 0").fetchall())
+    assert by["Ana"] == "ai" and by["Ben"] == "fallback" and len(by) == 5     # everyone awake decides
+    assert conn.execute("SELECT COUNT(*) FROM actions").fetchone()[0] == 15
     print("all sample tests passed")

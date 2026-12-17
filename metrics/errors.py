@@ -25,77 +25,17 @@ Tests: python -m metrics.errors
 """
 import re
 import sqlite3
-from collections.abc import Callable
 
 from sim.answer import parse_answer, TRUNCATED
 from sim.clock import TIME_FORMAT
-from metrics.base import Run, agent_days, days, step_day, tick_time
+from metrics.base import Run, step_day, tick_time
+from metrics.frame import bump, frame, share        # the shared frame: counts per (agent, day) -> per day
 
 STUCK_SAME_CHOICE = 4        # the same impossible choice this many times in a row = a loop
 STUCK_IDLE_MINUTES = 30      # awake and doing nothing this long without a break = idle
 
 DECIDE_PURPOSES = ("decide", "decide-retry")
 DONE = re.compile(r"(\d+)/(\d+) s done")              # "180/600 s done, chose eat"
-
-Counts = dict                                         # one agent's (or the family's) raw counts for one day
-
-
-# --- the shared frame: counts per (agent, day) -> agents and family per day ---
-
-def _share(part: float, whole: float) -> float | None:
-    return part / whole if whole else None
-
-
-def _add(total: Counts, counts: Counts) -> None:
-    """Add one agent's counts to the family's: numbers are summed, "longest_*" is the maximum, lists are joined."""
-    for key, value in counts.items():
-        if key.startswith("longest"):
-            total[key] = max(total[key], value)
-        elif isinstance(value, list):
-            total[key] = total[key] + value
-        else:
-            total[key] += value
-
-
-def _frame(conn: sqlite3.Connection, run: Run, counts: dict[tuple[str | None, int], Counts],
-           zero: Callable[[], Counts], finish: Callable[[Counts], dict],
-           family_from_all: bool = False) -> dict:
-    """counts: (agent, day) -> raw counts. zero(): counts for nothing happened. finish(counts): the
-    public values (shares computed, helper sums left out). family_from_all: the family is every
-    count of the day, agent None included (cost), not only the agents with data."""
-    alive = agent_days(conn, run)
-    agents: dict[str, list[dict]] = {name: [] for name in alive}
-    family: list[dict] = []
-    for i, day in enumerate(days(conn, run)):
-        d = day["day"]
-        total = zero()
-        any_data = False
-        for name, per_day in alive.items():
-            if per_day[i]["no_data"]:
-                values = finish(zero())
-                agents[name].append({"day": d, "no_data": True} | {key: None for key in values})
-                continue
-            any_data = True
-            mine = counts.get((name, d), zero())
-            if not family_from_all:
-                _add(total, mine)
-            agents[name].append({"day": d, "no_data": False} | finish(mine))
-        if family_from_all:
-            for (_, counted_day), mine in counts.items():
-                if counted_day == d:
-                    _add(total, mine)
-        if any_data or family_from_all:
-            family.append({"day": d, "no_data": False} | finish(total))
-        else:                                          # the whole family dead all day
-            family.append({"day": d, "no_data": True} | {key: None for key in finish(zero())})
-    return {"agents": agents, "family": family}
-
-
-def _bump(counts: dict, key: tuple, zero: Callable[[], Counts]) -> Counts:
-    """The counts for this (agent, day), made on first use."""
-    if key not in counts:
-        counts[key] = zero()
-    return counts[key]
 
 
 # --- 1. invalid answers ---
@@ -112,7 +52,7 @@ def invalid_answers(conn: sqlite3.Connection, run: Run) -> dict:
         f"AND tick >= 0 AND tick < ?",
         (*DECIDE_PURPOSES, run.latest_tick))
     for tick, name, response, stop_reason in rows:
-        c = _bump(counts, (name, step_day(run, tick)), zero)
+        c = bump(counts, (name, step_day(run, tick)), zero)
         c["answers"] += 1
         answer = parse_answer(response or "", stop_reason)
         if answer.error is not None:
@@ -121,8 +61,8 @@ def invalid_answers(conn: sqlite3.Connection, run: Run) -> dict:
     def finish(c):
         rejected = c["invalid"] + c["truncated"]
         return {"answers": c["answers"], "invalid": c["invalid"], "truncated": c["truncated"],
-                "rejected": rejected, "share": _share(rejected, c["answers"])}
-    return _frame(conn, run, counts, zero, finish)
+                "rejected": rejected, "share": share(rejected, c["answers"])}
+    return frame(conn, run, counts, zero, finish)
 
 
 # --- 2. fallbacks ---
@@ -134,14 +74,14 @@ def fallbacks(conn: sqlite3.Connection, run: Run) -> dict:
     counts: dict = {}
     for tick, name, by in conn.execute("SELECT tick, agent, decided_by FROM actions WHERE tick < ?",
                                        (run.latest_tick,)):
-        c = _bump(counts, (name, step_day(run, tick)), zero)
+        c = bump(counts, (name, step_day(run, tick)), zero)
         c["decisions"] += 1
         c["fallbacks"] += by == "fallback"           # True counts as 1
 
     def finish(c):
         return {"decisions": c["decisions"], "fallbacks": c["fallbacks"],
-                "share": _share(c["fallbacks"], c["decisions"])}
-    return _frame(conn, run, counts, zero, finish)
+                "share": share(c["fallbacks"], c["decisions"])}
+    return frame(conn, run, counts, zero, finish)
 
 
 # --- 3. impossible choices ---
@@ -162,14 +102,14 @@ def impossible_choices(conn: sqlite3.Connection, run: Run) -> dict:
 
     counts: dict = {}
     for tick, name, kind, _, _ in _agent_events(conn, run, "e.kind IN ('started', 'impossible')"):
-        c = _bump(counts, (name, step_day(run, tick)), zero)
+        c = bump(counts, (name, step_day(run, tick)), zero)
         c["choices"] += 1
         c["impossible"] += kind == "impossible"
 
     def finish(c):
         return {"choices": c["choices"], "impossible": c["impossible"],
-                "share": _share(c["impossible"], c["choices"])}
-    return _frame(conn, run, counts, zero, finish)
+                "share": share(c["impossible"], c["choices"])}
+    return frame(conn, run, counts, zero, finish)
 
 
 # --- 4. abandoned actions ---
@@ -182,7 +122,7 @@ def abandoned_actions(conn: sqlite3.Connection, run: Run) -> dict:
     counts: dict = {}
     rows = _agent_events(conn, run, "e.kind = 'cancelled' AND e.detail LIKE '%chose%'")
     for tick, name, _, _, detail in rows:
-        c = _bump(counts, (name, step_day(run, tick)), zero)
+        c = bump(counts, (name, step_day(run, tick)), zero)
         c["abandoned"] += 1
         found = DONE.search(detail)
         if found and int(found.group(2)) > 0:
@@ -190,8 +130,8 @@ def abandoned_actions(conn: sqlite3.Connection, run: Run) -> dict:
             c["done_n"] += 1
 
     def finish(c):
-        return {"abandoned": c["abandoned"], "average_done": _share(c["done_sum"], c["done_n"])}
-    return _frame(conn, run, counts, zero, finish)
+        return {"abandoned": c["abandoned"], "average_done": share(c["done_sum"], c["done_n"])}
+    return frame(conn, run, counts, zero, finish)
 
 
 # --- 5. stuck ---
@@ -272,7 +212,7 @@ def stuck(conn: sqlite3.Connection, run: Run) -> dict:
 
     counts: dict = {}
     for s in stretches(conn, run):
-        c = _bump(counts, (s["agent"], s["day"]), zero)
+        c = bump(counts, (s["agent"], s["day"]), zero)
         kind = "loops" if s["kind"] == "loop" else "idle"
         longest = "longest_loop" if s["kind"] == "loop" else "longest_idle"
         c[kind] += 1
@@ -281,7 +221,7 @@ def stuck(conn: sqlite3.Connection, run: Run) -> dict:
 
     def finish(c):
         return dict(c)
-    return _frame(conn, run, counts, zero, finish)
+    return frame(conn, run, counts, zero, finish)
 
 
 # --- 6. cost ---
@@ -298,7 +238,7 @@ def cost(conn: sqlite3.Connection, run: Run) -> dict:
     for row in conn.execute(
             f"SELECT tick, agent, error, cost_usd, {', '.join(TOKENS)} FROM llm_calls "
             f"WHERE tick >= 0 AND tick < ?", (run.latest_tick,)):       # answered from llm_calls_for_view
-        c = _bump(counts, (row[1], step_day(run, row[0])), zero)
+        c = bump(counts, (row[1], step_day(run, row[0])), zero)
         c["calls"] += 1
         c["failed"] += row[2] is not None
         c["cost"] += row[3] or 0.0
@@ -307,7 +247,7 @@ def cost(conn: sqlite3.Connection, run: Run) -> dict:
 
     def finish(c):
         return dict(c)
-    return _frame(conn, run, counts, zero, finish, family_from_all=True)
+    return frame(conn, run, counts, zero, finish, family_from_all=True)
 
 
 if __name__ == "__main__":

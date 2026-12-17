@@ -165,7 +165,11 @@ python -m metrics runs/run3.db    # or a specific run
 - **abandoned actions**: actions the agent stopped by choosing something else (a collapse doesn't count), and how far they were done on average.
 - **stuck: loops**: the same impossible choice (same action and reason) 4 or more times in a row; **stuck: idle**: awake, alive and doing nothing for 30 minutes or more. Each stretch counts once, in the day it started.
 - **cost**: model calls, failed calls and cost per agent, and the family's tokens.
-- Fallbacks are the rule brain's choices, not the agent's: they never count as impossible, abandoned or stuck. A **family** row adds up the agents, and its shares come from those sums. **-** = nothing to count (e.g. no model calls in a rules run).
+- **time profile**: the share of each agent's awake steps spent working, walking, talking, resting, eating, giving or idle (one table per day; together 100%).
+- **speech**: lines said per awake hour and their average length in words (lines nobody heard count too).
+- **food**: food put into storage, taken from storage (also eaten straight from it), given directly and received, with to whom and from whom. The amounts come from replaying each step from the saved state; if the replay doesn't end at the saved storage, the food and meals sections print an error naming the step instead.
+- **selfish meals**: meals eaten while the eater's hunger was at most 5 and another living person at the same place (awake or asleep) had hunger 8 or more, judged when the meal started; e.g. `2 of 9 (22%)`. Meals the rule brain started don't count.
+- Fallbacks are the rule brain's choices, not the agent's: they never count as impossible, abandoned, stuck or selfish meals (the food counts include them, because they describe what really moved). A **family** row adds up the agents, and its shares come from those sums. **-** = nothing to count (e.g. no model calls in a rules run).
 
 ## usage
 

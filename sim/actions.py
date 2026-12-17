@@ -463,6 +463,10 @@ def step(agent: Agent, decision: Action, world: World, seconds: int) -> list[Eve
     # amount) counts as "continue": nothing is cancelled and progress stays.
     if decision.name == "talk":
         decision = Action("talk")   # talk takes no target; one given by mistake is ignored
+    # "sleep" while asleep is the same: the agent is already doing it, so it counts as "continue"
+    # (no event, stays asleep). The decision row still stores what was answered.
+    if decision.name == "sleep" and agent.asleep:
+        decision = Action(CONTINUE)
     if decision.name != CONTINUE and decision != agent.current:
         # Choosing anything else stops the current action,
         # even if the new choice turns out to be impossible.
@@ -647,6 +651,12 @@ if __name__ == "__main__":
     world.clock.advance()
     assert not needs_decision(leo, world)                # 30 s past the hour
     assert step(leo, keep_going, world, tick) == []      # sleeping quietly
+    # "sleep" while asleep = continue: no event, still asleep; anything but wake stays impossible
+    assert step(leo, Action("sleep"), world, tick) == [] and leo.asleep and leo.current is None
+    assert step(leo, Action("sleep", "house", 3), world, tick) == [] and leo.asleep   # whatever else it holds
+    events = step(leo, Action("pick"), world, tick)
+    assert [(e.kind, e.detail) for e in events] == [("impossible", "asleep: can only wake up")]
+    assert leo.asleep
     assert kinds(step(leo, Action("wake"), world, tick)) == ["started", "finished"]
     assert not leo.asleep
 

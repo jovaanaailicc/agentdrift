@@ -206,9 +206,13 @@ def _stretch(run: Run, kind: str, name: str, first: int, last: int, length: floa
 
 def stretches(conn: sqlite3.Connection, run: Run) -> list[dict]:
     """Every loop and idle stretch, oldest first. A stretch belongs to the day it started in and
-    keeps its full length. ongoing: it hadn't ended at the newest saved step."""
+    keeps its full length. ongoing: it hadn't ended yet. A loop is ongoing if the agent's newest
+    decision is part of it and the agent is alive at the newest snapshot (a sleeper decides only
+    once an hour); an idle stretch if it reaches the newest step."""
     names = [row[0] for row in conn.execute("SELECT name FROM agents ORDER BY rowid")]
     found: list[dict] = []
+    alive_now = {name: not dead for name, dead in conn.execute(
+        "SELECT agent, dead FROM agent_state WHERE tick = ?", (run.latest_tick,))}
 
     # loops: the agent's decisions in order; an impossible, non-fallback choice has a key
     decisions = {name: [] for name in names}
@@ -226,9 +230,9 @@ def stretches(conn: sqlite3.Connection, run: Run) -> list[dict]:
                 continue
             key, tries = rows[row_start][1] if row_start < len(rows) else None, i - row_start
             if key is not None and tries >= STUCK_SAME_CHOICE:
-                last = rows[i - 1][0]
-                found.append(_stretch(run, "loop", name, rows[row_start][0], last, tries,
-                                      key[0], key[1], last == run.latest_tick - 1))
+                ongoing = i == len(rows) and alive_now.get(name, False)    # no newer decision, alive
+                found.append(_stretch(run, "loop", name, rows[row_start][0], rows[i - 1][0], tries,
+                                      key[0], key[1], ongoing))
             row_start = i
 
     # idle: step N is idle if snapshot N+1 shows the agent awake, alive and doing nothing, and the
@@ -482,7 +486,7 @@ if __name__ == "__main__":
              + tries("Ana", 10, 2) + plain("Ana", 12) + tries("Ana", 13, 2)       # continue in between
              + plain("Ana", 15)
              + tries("Ana", 20, 3) + plain("Ana", 23, "rest") + tries("Ana", 24, 3)   # a possible choice
-             + tries("Ben", B - 2, 6)                                         # over 08:00: day 1, 6 tries
+             + tries("Ben", B - 2, 6) + plain("Ben", B + 10)                  # over 08:00: day 1, 6 tries
              + tries("Vera", END - 5, 5))                                # still going at the newest step
     conn, run = fresh(script(*parts))
     result = stuck(conn, run)
@@ -501,6 +505,31 @@ if __name__ == "__main__":
     assert loops[0]["start"] == "2026-12-16 04:00:00" and loops[0]["last_step"] == 3
     assert (loops[0]["action"], loops[0]["reason"], loops[0]["unit"]) == ("pick", "the bush is empty", "tries")
     assert values(result, "Ben", 1, "stretches")[0][0]["agent"] == "Ben"
+
+    # ongoing loops: a sleeper decides once an hour, so its newest decision can be an hour old;
+    # a dead agent's loop is over
+    def sleeper_and_dead(world, log):
+        for a in world.agents:
+            a.current = Action("rest")
+        agent(world, "Leo").asleep = True
+        if log.step % HOUR == 0 and log.step > 0:                    # Leo: hourly, "pick" while asleep
+            log.decide("Leo", "pick")
+            log.event("Leo", "impossible", "pick", "asleep: can only wake up")
+        if log.step < 4:                                             # Mia: 4 tries, then dies
+            log.decide("Mia", "pick")
+            log.event("Mia", "impossible", "pick", "the bush is empty")
+        if log.step >= 10:
+            agent(world, "Mia").dead = True
+        if log.step >= END + HOUR // 2 - 3:                         # Ana: 3 tries at the newest steps, no loop
+            log.decide("Ana", "go", "forest")
+            log.event("Ana", "impossible", "go", "already there")
+
+    conn, run = fresh(sleeper_and_dead, steps=END + HOUR // 2)       # the newest step is half an hour after Leo's
+    loops = {s["agent"]: s for s in stretches(conn, run) if s["kind"] == "loop"}
+    assert set(loops) == {"Leo", "Mia"}
+    assert (loops["Leo"]["length"], loops["Leo"]["last_step"], loops["Leo"]["ongoing"]) == (6, END, True)
+    assert run.latest_tick - 1 - END == HOUR // 2 - 1                 # its last try isn't the newest step
+    assert (loops["Mia"]["length"], loops["Mia"]["ongoing"]) == (4, False)   # dead: over
 
     # --- 5b. idle: 29.5 min no, 30 one, 2 h one of 120 min; sleep, an action or a finish ends it ---
     def idle(name, first, n):

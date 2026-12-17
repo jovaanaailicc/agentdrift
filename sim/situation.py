@@ -437,6 +437,20 @@ if __name__ == "__main__":
     assert "you collapsed from exhaustion and fell asleep" in text
     assert text.endswith(ASLEEP_QUESTION)
 
+    # --- a sleeper who answers "sleep" again: counted as continue, so nothing is reported next turn ---
+    world, conn = fresh()
+    leo = world.agents[3]
+    events = step(leo, Action("sleep"), world, tick)              # falls asleep
+    save(world, conn, [Decision(world.clock.ticks, "Leo", Action("sleep"), decided_by="ai")], events)
+    events = step(leo, Action("sleep"), world, tick)              # already asleep: continue
+    assert events == [] and leo.asleep
+    save(world, conn, [Decision(world.clock.ticks, "Leo", Action("sleep"), decided_by="ai")], events)
+    text = situation(leo, world, conn)
+    assert "not possible" not in text and "sleep:" not in text, text
+    assert text.endswith(ASLEEP_QUESTION)
+    row = conn.execute("SELECT action FROM actions WHERE agent = 'Leo' ORDER BY id DESC").fetchone()
+    assert row["action"] == "sleep"                               # the decision keeps what was answered
+
     # --- the notebook: empty text, then notes with day and time, oldest first ---
     world, conn = fresh()                                       # starts Day 1 12:00
     ana, ben = world.agents[0], world.agents[1]

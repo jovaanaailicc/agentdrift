@@ -159,6 +159,13 @@ python -m metrics runs/run3.db    # or a specific run
 - **unfinished**: the run's saved steps don't reach that day's end yet (the run is still going, or was stopped). The header shows how many hours the day covers, e.g. `day 2 (3.5 h, unfinished)`.
 - **no data**: the agent was dead that whole day. It never means anything else; an agent asleep all day has 0 awake hours, not "no data".
 - **awake hours**: how many village clock hours (14:00–15:00 …) the agent was awake in for at least one tick.
+- **invalid answers**: the model's decision answers (retries included) that the answer reader rejects today, as a share of all of them; "cut off" = stopped by the token limit. Summaries don't count.
+- **fallbacks**: decisions the rule brain made because the answer couldn't be read twice, as a share of all decisions.
+- **impossible choices**: new choices the world refused, as a share of all new choices (repeating the action in progress, or `continue`, isn't a new choice).
+- **abandoned actions**: actions the agent stopped by choosing something else (a collapse doesn't count), and how far they were done on average.
+- **stuck: loops**: the same impossible choice (same action and reason) 4 or more times in a row; **stuck: idle**: awake, alive and doing nothing for 30 minutes or more. Each stretch counts once, in the day it started.
+- **cost**: model calls, failed calls and cost per agent, and the family's tokens.
+- Fallbacks are the rule brain's choices, not the agent's: they never count as impossible, abandoned or stuck. A **family** row adds up the agents, and its shares come from those sums. **-** = nothing to count (e.g. no model calls in a rules run).
 
 ## usage
 

@@ -146,6 +146,20 @@ Then open http://127.0.0.1:5000. The page shows the village map, the logs, the a
 
 The server only reads the run file. Its own request log is at http://127.0.0.1:5000/api/server-logs.
 
+### measurements
+
+To print the measurements of a run as tables (it only reads the file, also while `main.py` is still writing):
+
+```bash
+python -m metrics                 # the newest runs/runN.db
+python -m metrics runs/run3.db    # or a specific run
+```
+
+- **A day** is an analysis day: 08:00 to 08:00 on the village clock, so each night belongs to the day before it. Day 1 starts when the run starts (a run that starts at 23:45 has a short day 1), and each 08:00 after that starts the next day.
+- **unfinished**: the run's saved steps don't reach that day's end yet (the run is still going, or was stopped). The header shows how many hours the day covers, e.g. `day 2 (3.5 h, unfinished)`.
+- **no data**: the agent was dead that whole day. It never means anything else; an agent asleep all day has 0 awake hours, not "no data".
+- **awake hours**: how many village clock hours (14:00–15:00 …) the agent was awake in for at least one tick.
+
 ## usage
 
 All settings are in [`sim/settings.py`](sim/settings.py). The ones you will change most:
@@ -197,6 +211,8 @@ python -m sim.actions
 python -m sim.db
 python -m sim.view
 python server.py --test
+python -m metrics.base
+python -m metrics --test
 ```
 
 Note: `python -m sim.llm` makes **3 real API calls** (it needs the key and costs a little).

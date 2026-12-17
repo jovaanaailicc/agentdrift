@@ -17,6 +17,7 @@ from flask import Flask, Response, g, got_request_exception, request
 from werkzeug.exceptions import HTTPException
 
 from sim import settings, view
+from sim.runfile import newest_run, open_read_only   # opening the database (shared with metrics/)
 
 # Flask(__name__): the app looks for its "static" folder next to this file, wherever it's started from
 app = Flask(__name__)
@@ -66,29 +67,6 @@ def _log_exception(sender, exception, **extra):
 
 
 got_request_exception.connect(_log_exception, app)      # only for this app's errors
-
-
-# --- opening the database ---
-
-def newest_run(runs_dir: str | Path) -> Path | None:
-    """runs/runN.db with the highest N (by number, so run10 comes after run9), or None.
-    Like main.latest_run_number(), but importing main would load sim.llm and the API key."""
-    numbered = []
-    for path in Path(runs_dir).glob("run*.db"):
-        rest = path.stem.removeprefix("run")     # "run12" -> "12"
-        if rest.isdigit():                        # skip names like run_test.db
-            numbered.append((int(rest), path))
-    return max(numbered)[1] if numbered else None
-
-
-def open_read_only(path: str | Path) -> sqlite3.Connection:
-    """A read-only connection: every write raises sqlite3.OperationalError, and a missing
-    file is an error instead of a new empty database. Never db.connect(): that one writes."""
-    # as_uri() turns C:\Users\...\run3.db into file:///C:/Users/.../run3.db (spaces become %20)
-    uri = Path(path).resolve().as_uri() + "?mode=ro"
-    conn = sqlite3.connect(uri, uri=True)
-    conn.row_factory = sqlite3.Row
-    return conn
 
 
 # --- errors: always JSON {"error": "..."} ---

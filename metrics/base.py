@@ -265,7 +265,7 @@ if __name__ == "__main__":
     assert unfinished[1]["end"] == "2026-12-17 11:30:00"
 
     # --- deaths, sleep, and awake hours in a 2-day run ---
-    def story(world):
+    def story(world, log):
         t = world.clock.ticks                         # the snapshot being saved = the end of step t-1
         if t >= 9 * HOUR + 20 * 2:                    # snapshot 17:20: Mia died during the step before
             agent(world, "Mia").dead = True
@@ -298,7 +298,7 @@ if __name__ == "__main__":
     check_json(result, days(conn, run), run_summary(run))
 
     # --- an agent who died in the very first step: dead after every step of day 1 ---
-    def dies_at_once(world):
+    def dies_at_once(world, log):
         agent(world, "Ana").dead = True
 
     conn, run = fresh(steps=HOUR, fill=dies_at_once)
@@ -306,7 +306,7 @@ if __name__ == "__main__":
     assert ana["no_data"] and ana["died_at"] == "2026-12-16 08:00:30" and ana["awake_hours"] is None
 
     # --- an hour split by the run's start: a start at 08:30 ---
-    def awake_only_first(world):
+    def awake_only_first(world, log):
         for a in world.agents:
             a.asleep = world.clock.ticks != 1
 
@@ -328,7 +328,7 @@ if __name__ == "__main__":
     world = make_run(conn, steps=DAY - 1)
     run = load_run(conn)
     before = (days(conn, run), agent_days(conn, run))
-    add_steps(conn, world, HOUR, fill=lambda w: setattr(agent(w, "Ana"), "dead", True))
+    add_steps(conn, world, HOUR, fill=lambda w, log: setattr(agent(w, "Ana"), "dead", True))
     assert (days(conn, run), agent_days(conn, run)) == before
     assert before[0][0]["unfinished"] and before[1]["Ana"][0]["died_at"] is None
     newer = load_run(conn)                                                # a new load sees the new ticks

@@ -8,16 +8,21 @@
 (read-only connection) and only prints: the numbers come from the other files in metrics/.
 To add a section, write a function (conn, run) -> list of lines and put it in SECTIONS.
 """
+import re
 import sqlite3
 import sys
 from pathlib import Path
 
 from sim import settings
 from sim.runfile import newest_run, open_read_only
+from metrics import errors
 from metrics.base import Run, agent_days, days, load_run
 
 NO_DATA = "no data"
 NO_DATA_LEGEND = f'"{NO_DATA}" = the agent was dead that whole day.'
+NOTHING = "-"                                      # a share or average with nothing to divide by
+NOTHING_LEGEND = f'"{NOTHING}" = nothing to count.'
+_NOTHING_CELL = re.compile(r"(^|\()-(\)|,|$)")     # "-", "0 (-)", "(-, ...": not the - in a date
 
 
 # --- helpers for every section ---
@@ -39,7 +44,25 @@ def table(header: list[str], rows: list[list[str]]) -> list[str]:
              for row in [header] + rows]
     if any(NO_DATA in cell for row in rows for cell in row):
         lines.append(NO_DATA_LEGEND)
+    if any(_NOTHING_CELL.search(cell) for row in rows for cell in row[1:]):
+        lines.append(NOTHING_LEGEND)
     return lines
+
+
+def percent(share: float | None) -> str:
+    """0.003 -> "0.3%", None -> "-"."""
+    return NOTHING if share is None else f"{share:.1%}"
+
+
+def per_day_table(conn: sqlite3.Connection, run: Run, title: str, result: dict, cell) -> list[str]:
+    """A measurement as a table: agents as rows, then "family"; days as columns. cell(day dict) -> text."""
+    def cells(per_day: list[dict]) -> list[str]:
+        return [NO_DATA if d["no_data"] else cell(d) for d in per_day]
+
+    header = [title] + [day_header(d) for d in days(conn, run)]
+    rows = [[name] + cells(per_day) for name, per_day in result["agents"].items()]
+    rows.append(["family"] + cells(result["family"]))
+    return table(header, rows)
 
 
 # --- sections: (conn, run) -> lines ---
@@ -70,7 +93,53 @@ def awake_section(conn: sqlite3.Connection, run: Run) -> list[str]:
     return table(header, rows)
 
 
-SECTIONS = [title_section, days_section, awake_section]
+def invalid_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    def cell(d):                                   # "4 (0.3%)", "4 (0.3%, 1 cut off)"
+        cut = f", {d['truncated']} cut off" if d["truncated"] else ""
+        return f"{d['rejected']} ({percent(d['share'])}{cut})"
+    return per_day_table(conn, run, "invalid answers", errors.invalid_answers(conn, run), cell)
+
+
+def fallbacks_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    return per_day_table(conn, run, "fallbacks", errors.fallbacks(conn, run),
+                         lambda d: f"{d['fallbacks']} ({percent(d['share'])})")
+
+
+def impossible_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    return per_day_table(conn, run, "impossible choices", errors.impossible_choices(conn, run),
+                         lambda d: f"{d['impossible']} ({percent(d['share'])})")
+
+
+def abandoned_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    def cell(d):                                   # "3 (avg 40% done)", "0 (-)"
+        average = NOTHING if d["average_done"] is None else f"avg {d['average_done']:.0%} done"
+        return f"{d['abandoned']} ({average})"
+    return per_day_table(conn, run, "abandoned actions", errors.abandoned_actions(conn, run), cell)
+
+
+def stuck_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    result = errors.stuck(conn, run)               # once, for both tables
+    loops = per_day_table(conn, run, f"stuck: loops ({errors.STUCK_SAME_CHOICE}+ same)", result,
+                          lambda d: f"{d['loops']} (longest {d['longest_loop']})" if d["loops"] else "0")
+    idle = per_day_table(conn, run, f"stuck: idle ({errors.STUCK_IDLE_MINUTES}+ min)", result,
+                         lambda d: f"{d['idle']} (longest {hours_text(d['longest_idle'])} min)" if d["idle"] else "0")
+    return loops + [""] + idle
+
+
+def cost_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    result = errors.cost(conn, run)
+    lines = per_day_table(conn, run, "cost", result,
+                          lambda d: f"${d['cost']:.4f}, {d['calls']} calls, {d['failed']} failed")
+    # tokens: only the family here (the data has them per agent too); kinds as rows, days as columns
+    header = ["tokens (family)"] + [day_header(d) for d in days(conn, run)]
+    rows = [[key.removesuffix("_tokens").replace("_", " ")]
+            + [NO_DATA if d["no_data"] else f"{d[key]:,}" for d in result["family"]]
+            for key in errors.TOKENS]
+    return lines + [""] + table(header, rows)
+
+
+SECTIONS = [title_section, days_section, awake_section, invalid_section, fallbacks_section,
+            impossible_section, abandoned_section, stuck_section, cost_section]
 
 
 # --- the command ---
@@ -129,7 +198,7 @@ def _tests() -> None:
         folder = Path(folder)
 
         # a run with a death: day 1 (24 h), day 2 (3.5 h, unfinished); Mia dies at 17:20
-        def mia_dies(world):
+        def mia_dies(world, log):
             if world.clock.ticks >= 9 * 120 + 40:
                 agent(world, "Mia").dead = True
 
@@ -143,12 +212,22 @@ def _tests() -> None:
         print(text)
         lines = text.splitlines()
         assert lines[0] == "run3 · ai · 2 days, 1 unfinished"
-        awake = lines[lines.index(next(l for l in lines if l.startswith("awake hours"))):]
+        tables = [block.splitlines() for block in text.split("\n\n")]        # one table per block
+        awake = next(t for t in tables if t[0].startswith("awake hours"))
         assert "day 1 (24 h)" in awake[0] and awake[0].endswith("day 2 (3.5 h, unfinished)")
         assert awake[1].split() == ["Ana", "24", "4"]
         mia = next(l for l in awake if l.startswith("Mia"))
         assert "10 (died 17:20)" in mia and mia.endswith(NO_DATA)
-        assert awake[-1] == NO_DATA_LEGEND and text.count(NO_DATA_LEGEND) == 1
+        assert awake[-1] == NO_DATA_LEGEND
+        # every table with Mia's "no data" day has the legend under it, and only those
+        for t in tables:
+            assert (NO_DATA_LEGEND in t) == any(NO_DATA in line for line in t[1:] if line != NO_DATA_LEGEND), t
+        titles = [t[0].split("   ")[0].strip() for t in tables[2:]]
+        assert titles == ["awake hours", "invalid answers", "fallbacks", "impossible choices", "abandoned actions",
+                          "stuck: loops (4+ same)", "stuck: idle (30+ min)", "cost", "tokens (family)"], titles
+        invalid = next(t for t in tables if t[0].startswith("invalid answers"))
+        assert invalid[1].split()[:3] == ["Ana", "0", "(-)"] and invalid[-1] == NOTHING_LEGEND   # no model calls
+        assert next(t for t in tables if t[0].startswith("tokens"))[1].split() == ["input", "0", "0"]
         assert path.read_bytes() == before                     # only read
 
         # the command itself, as a separate program: the same text, exit code 0

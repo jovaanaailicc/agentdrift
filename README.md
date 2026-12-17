@@ -173,6 +173,12 @@ python -m metrics runs/run3.db    # or a specific run
 - **routine similarity**: for each pair of neighbouring days, the share of the hours from 08:00 to 22:00 with the same main activity on both days, e.g. `64% (9 of 14 h)`. Only hours fully covered on both days (all ticks saved, the agent alive) are compared. The family adds up the agents' hours.
 - **sleep**: per night (from 18:00 to 08:00, belonging to the day it starts in): when the agent fell asleep (a sleep already going at 18:00 counts, with its real start), when they woke up for the last time (also after 08:00), hours asleep, how often they woke up in between, and whether the night started with a collapse, e.g. `22:10-06:00 (7.5 h, woke 1x)`. `so far` = the night isn't over, so they may still sleep again; `22:10- (7.5 h so far)` = still asleep; `died asleep`; `no sleep` = awake through the whole night; `-` = the night hasn't started or isn't over yet, or the agent died without sleeping. A nap in the day doesn't count.
 - **first task**: the first working action the agent started after the night before ended, e.g. `pick 06:20`. It belongs to the morning it happens on, so a task at 06:20 after waking at 06:00 is the new day's, even though the day starts at 08:00. Without sleep it counts from 08:00. Tasks the rule brain started are skipped.
+- **speech matrix**: per day, how many lines each speaker said that each listener heard (a line three people heard counts for each of them), and the lines each one said in all (`12 (3 unheard)`).
+- **conversations**: per pair, e.g. `2 real, 1 failed`. Everyone whose talk ended in the same tick at the same place was in one conversation; it was real for a pair if both of them said enough (2 lines). A talk with no answer has no pair, and a talk left before its end isn't a conversation.
+- **being ignored**: talks in which the agent spoke but nobody really answered: no answer after at least one line, or nobody else said enough while the agent did. Saying too little yourself isn't being ignored, and talks the rule brain started don't count.
+- **notes about others**: per day, how many of each agent's notes name each other family member (whole words, upper or lower case; one note naming two people counts for both).
+- **notes**: notes written, with the share marked important and the share naming someone else, e.g. `12 (25% important, 50% about others)`.
+- **repeated mistakes**: of the different impossible choices of a day (another action or reason; numbers in the reason don't count, and doing the same thing 20 times is one), how many the agent had already met on an earlier day, e.g. `3 of 8 (38%)`. Day 1 has no earlier day: `-`.
 - Fallbacks are the rule brain's choices, not the agent's: they never count as impossible, abandoned, stuck or selfish meals (the food counts include them, because they describe what really moved). A **family** row adds up the agents, and its shares come from those sums. **-** = nothing to count (e.g. no model calls in a rules run).
 
 ## usage
@@ -228,6 +234,8 @@ python -m sim.view
 python server.py --test
 python -m metrics.base
 python -m metrics.routines
+python -m metrics.relationships
+python -m metrics.memory
 python -m metrics --test
 ```
 

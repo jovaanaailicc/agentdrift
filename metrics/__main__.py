@@ -15,7 +15,7 @@ from pathlib import Path
 
 from sim import settings
 from sim.runfile import newest_run, open_read_only
-from metrics import errors, personality, routines
+from metrics import errors, memory, personality, relationships, routines
 from metrics.base import DAY_START_HOUR, Run, agent_days, days, load_run
 
 NO_DATA = "no data"
@@ -284,10 +284,79 @@ def first_task_section(conn: sqlite3.Connection, run: Run) -> list[str]:
                          lambda d: NOTHING if d["action"] is None else f"{d['action']} {d['time'][11:16]}")
 
 
+def whole_percent(share: float | None) -> str:
+    """0.375 -> "38%", None -> "-"."""
+    return NOTHING if share is None else f"{share:.0%}"
+
+
+def person_tables(conn: sqlite3.Connection, run: Run, title: str, result: dict, values: str,
+                  last=None) -> list[str]:
+    """One table per day: agents as rows, every agent as a column (empty for the row's own), d[values]
+    as cells ("no data" for a value None: that person was dead that whole day); last(d) -> an extra
+    last column. A row of an agent dead that whole day: "no data"."""
+    names = list(result["agents"])
+    lines: list[str] = []
+    for i, d in enumerate(days(conn, run)):
+        rows = []
+        for name, per_day in result["agents"].items():
+            entry = per_day[i]
+            if entry["no_data"]:
+                rows.append([name, NO_DATA] + [""] * (len(names) - 1 + (last is not None)))
+                continue
+            cells = ["" if other == name else NO_DATA if entry[values][other] is None else str(entry[values][other])
+                     for other in names]
+            rows.append([name] + cells + ([last(entry)] if last is not None else []))
+        header = [f"{title}, {day_header(d)}"] + names + (["lines said"] if last is not None else [])
+        lines += table(header, rows) + [""]
+    return lines[:-1]
+
+
+def speech_matrix_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    """Speakers as rows, listeners as columns; "lines said": "12" or "12 (3 unheard)"."""
+    def said(d):
+        return f"{d['lines']} ({d['unheard']} unheard)" if d["unheard"] else str(d["lines"])
+    return person_tables(conn, run, "speech matrix", relationships.speech_matrix(conn, run), "heard_by", said)
+
+
+def conversations_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    result = relationships.conversations(conn, run)
+    header = ["conversations"] + [day_header(d) for d in days(conn, run)]
+    rows = [[p["name"]] + [NO_DATA if d["no_data"] else f"{d['real']} real, {d['failed']} failed" for d in p["days"]]
+            for p in result["pairs"]]
+    return table(header, rows)
+
+
+def ignored_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    return per_day_table(conn, run, "being ignored", relationships.ignored(conn, run), lambda d: str(d["ignored"]))
+
+
+def notes_about_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    return person_tables(conn, run, "notes about others", relationships.notes_about(conn, run), "about")
+
+
+def notes_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    def cell(d):                                   # "12 (25% important, 50% about others)", "0 (-, -)"
+        if not d["notes"]:
+            return f"0 ({NOTHING}, {NOTHING})"
+        return (f"{d['notes']} ({whole_percent(d['important_share'])} important, "
+                f"{whole_percent(d['about_share'])} about others)")
+    return per_day_table(conn, run, "notes", memory.notes(conn, run), cell)
+
+
+def mistakes_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    def cell(d):                                   # "3 of 8 (38%)"; "-" on day 1
+        if d["repeated"] is None:
+            return NOTHING
+        return f"{d['repeated']} of {d['distinct']} ({whole_percent(d['share'])})"
+    return per_day_table(conn, run, "repeated mistakes", memory.mistakes(conn, run), cell)
+
+
 SECTIONS = [title_section, days_section, awake_section, invalid_section, fallbacks_section,
             impossible_section, abandoned_section, stuck_section, cost_section,
             time_profile_section, speech_section, food_section, meals_section,
-            hourly_section, similarity_section, sleep_section, first_task_section]
+            hourly_section, similarity_section, sleep_section, first_task_section,
+            speech_matrix_section, conversations_section, ignored_section, notes_about_section,
+            notes_section, mistakes_section]
 
 
 # --- the command ---
@@ -397,7 +466,11 @@ def _tests() -> None:
                           "time profile, day 1 (24 h)", "time profile, day 2 (3.5 h, unfinished)", "speech",
                           "food, day 1 (24 h)", "food, day 2 (3.5 h, unfinished)", "selfish meals",
                           "hourly activity, day 1 (24 h)", "hourly activity, day 2 (3.5 h, unfinished)",
-                          SIMILARITY_TITLE, "sleep", "first task"], titles
+                          SIMILARITY_TITLE, "sleep", "first task",
+                          "speech matrix, day 1 (24 h)", "speech matrix, day 2 (3.5 h, unfinished)",
+                          "conversations", "being ignored",
+                          "notes about others, day 1 (24 h)", "notes about others, day 2 (3.5 h, unfinished)",
+                          "notes", "repeated mistakes"], titles
         invalid = next(t for t in tables if t[0].startswith("invalid answers"))
         assert invalid[1].split()[:3] == ["Ana", "0", "(-)"] and invalid[-1] == NOTHING_LEGEND   # no model calls
         assert next(t for t in tables if t[0].startswith("tokens"))[1].split() == ["input", "0", "0"]
@@ -430,6 +503,25 @@ def _tests() -> None:
         assert not any(l.startswith("family") for l in sleeps) and sleeps[-1] == NOTHING_LEGEND
         tasks = next(t for t in tables if t[0].startswith("first task"))
         assert tasks[1].split() == ["Ana", "-", "-"] and not any(l.startswith("family") for l in tasks)
+
+        def block(title: str) -> list[str]:            # the table whose first cell is exactly `title`
+            return next(t for t in tables if t[0].split("   ")[0].strip() == title)
+        matrix = block("speech matrix, day 1 (24 h)")
+        assert matrix[0].split()[-7:] == ["Ana", "Ben", "Vera", "Leo", "Mia", "lines", "said"]
+        assert matrix[1].split() == ["Ana", "0", "0", "0", "0", "0"]          # nothing in Ana's own cell
+        matrix2 = block("speech matrix, day 2 (3.5 h, unfinished)")
+        assert matrix2[1].split() == ["Ana", "0", "0", "0", "no", "data", "0"]   # Mia, dead all day, as listener
+        assert next(l for l in matrix2 if l.startswith("Mia")).split() == ["Mia", "no", "data"]
+        assert matrix2[-1] == NO_DATA_LEGEND
+        talks = block("conversations")
+        assert talks[1].split("   ")[0] == "Ana + Ben" and talks[1].endswith("0 real, 0 failed")
+        assert next(l for l in talks if l.startswith("Ana + Mia")).endswith(NO_DATA)
+        assert len(talks) == 1 + 10 + 1                                    # header, 10 pairs, legend
+        assert block("being ignored")[1].split() == ["Ana", "0", "0"]
+        about = block("notes about others, day 1 (24 h)")
+        assert about[1].split() == ["Ana", "0", "0", "0", "0"] and not any(l.startswith("family") for l in about)
+        assert "0 (-, -)" in block("notes")[1] and block("notes")[-1] == NOTHING_LEGEND
+        assert block("repeated mistakes")[1].split() == ["Ana", "-", "0", "of", "0", "(-)"]
         assert path.read_bytes() == before                     # only read
 
         # a food replay that fails: food and meals print the error instead, every other section still prints

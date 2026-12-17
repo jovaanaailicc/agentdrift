@@ -13,18 +13,19 @@ fill(world, log) is called once per step, just before the snapshot is saved:
 Nothing else a real step does is saved unless a test adds it.
 
 play(conn, world, steps, choose) instead runs the steps through the real rules, the way main.tick()
-does without a model: needs change, body_rules(), then step() with the action choose() returns.
+does without a model: needs change, body_rules(), then step() with the action choose() returns, then
+the line it says (speak, count_line) and the note it writes (saved by db.save_tick).
 setup(world) in make_run changes the world before snapshot 0 is saved.
 """
 import sqlite3
 from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from sim import db, settings
 from sim.action import Action, Decision
-from sim.actions import CONTINUE, HOUSE, Event, Message, body_rules, needs_decision, step
+from sim.actions import CONTINUE, HOUSE, Event, Message, body_rules, count_line, needs_decision, speak, step
 from sim.agent import Agent
 from sim.world import World, create_world
 
@@ -126,21 +127,32 @@ def add_steps(conn: sqlite3.Connection, world: World, steps: int,
                 save_calls(conn, log.calls)
 
 
-# choose(world, agent, step) -> an Action, (Action, "fallback"), or None (= continue)
-Choose = Callable[[World, Agent, int], Action | tuple[Action, str] | None]
+# choose(world, agent, step) -> an Action, (Action, "fallback"), a Decision (made with answer()), or None (= continue)
+Choose = Callable[[World, Agent, int], Action | tuple[Action, str] | Decision | None]
+
+
+def answer(action: Action | None = None, say: str = "", remember: str = "", important: bool = False,
+           by: str = "ai") -> Decision:
+    """A whole answer for play(): the action (None = continue), a line to say, a note to write.
+    play() fills in the tick and the agent."""
+    return Decision(0, "", action or Action(CONTINUE), decided_by=by, say=say, remember=remember,
+                    important=important)
 
 
 def play(conn: sqlite3.Connection, world: World, steps: int, choose: Choose,
          seconds: int | None = None) -> None:
     """Run `steps` steps through the real rules, like main.tick() with a brain that is choose():
     every living agent's needs change, body_rules() (dying, collapsing), then, if the agent decides
-    this step, step() with the chosen action; then bushes, plots and hearth; then the step is saved.
+    this step, step() with the chosen action and the line it says (heard if the agent was awake before
+    or after the step, counted toward a talk); then bushes, plots and hearth; then the step is saved,
+    with its decisions (and their notes), events and messages.
     A decision row is saved for every agent that decides (decided_by "ai", or the given one)."""
     with tick_seconds(seconds):
         for _ in range(steps):
             now = world.clock.ticks
             decisions: list[Decision] = []
             events: list[Event] = []
+            messages: list[Message] = []
             for a in world.agents:
                 if a.dead:
                     continue
@@ -149,22 +161,32 @@ def play(conn: sqlite3.Connection, world: World, steps: int, choose: Choose,
                 if a.dead:
                     continue
                 action = Action(CONTINUE)
+                decision = None
                 if needs_decision(a, world):
                     chosen = choose(world, a, now)
-                    by = "ai"
-                    if isinstance(chosen, tuple):
-                        chosen, by = chosen
-                    if chosen is not None:
-                        action = chosen
-                    decisions.append(Decision(now, a.name, action, decided_by=by))
+                    if isinstance(chosen, Decision):
+                        decision = replace(chosen, tick=now, agent=a.name)
+                    else:
+                        by = "ai"
+                        if isinstance(chosen, tuple):
+                            chosen, by = chosen
+                        decision = Decision(now, a.name, chosen or Action(CONTINUE), decided_by=by)
+                    decisions.append(decision)
+                    action = decision.action
+                awake_before = not a.asleep
                 events.extend(step(a, action, world, settings.TICK_SECONDS))
+                if decision is not None and decision.say:        # like main.tick()
+                    said = speak(a, decision.say, world, awake_before or not a.asleep)
+                    count_line(a, said)
+                    if said is not None:
+                        messages.append(said)
             for bush in world.bushes.values():
                 bush.update(settings.TICK_SECONDS)
             for plot in world.plots:
                 plot.update(settings.TICK_SECONDS)
             world.hearth.update(settings.TICK_SECONDS)
             world.clock.advance()
-            db.save_tick(conn, world, decisions, events)
+            db.save_tick(conn, world, decisions, events, messages)
 
 
 if __name__ == "__main__":
@@ -230,4 +252,25 @@ if __name__ == "__main__":
     by = dict(conn.execute("SELECT agent, decided_by FROM actions WHERE tick = 0").fetchall())
     assert by["Ana"] == "ai" and by["Ben"] == "fallback" and len(by) == 5     # everyone awake decides
     assert conn.execute("SELECT COUNT(*) FROM actions").fetchone()[0] == 15
+
+    # play with answer(): a line said during a talk (heard, counted), a note, continue with a line
+    conn = db.connect(":memory:")
+    world = make_run(conn, setup=lambda w: [setattr(a, "place", "forest") for a in w.agents[2:]])
+
+    def chat(world: World, a: Agent, step_number: int):
+        if step_number == 0 and a.name in ("Ana", "Ben"):
+            return answer(Action("talk"), say=f"hi from {a.name}", remember="Ben is kind", important=True)
+        if step_number == 1 and a.name == "Ana":
+            return answer(say="still here")                  # continue the talk, with a line
+        return None
+
+    play(conn, world, 2, chat)
+    lines = [(r[0], r[1], r[2], r[3]) for r in conn.execute("SELECT tick, speaker, listeners, text FROM messages ORDER BY id")]
+    assert lines == [(0, "Ana", '["Ben"]', "hi from Ana"), (0, "Ben", '["Ana"]', "hi from Ben"),
+                     (1, "Ana", '["Ben"]', "still here")], lines
+    assert agent(world, "Ana").talk_lines == 2 and agent(world, "Ben").talk_lines == 1
+    notes = [tuple(r) for r in conn.execute("SELECT tick, agent, text, important FROM notes ORDER BY id")]
+    assert notes == [(0, "Ana", "Ben is kind", 1), (0, "Ben", "Ben is kind", 1)], notes
+    assert [tuple(r) for r in conn.execute("SELECT tick, agent, action FROM actions WHERE agent = 'Ana'")] == [
+        (0, "Ana", "talk"), (1, "Ana", "continue")]
     print("all sample tests passed")

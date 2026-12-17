@@ -1,10 +1,13 @@
 # Run the simulation: python main.py
 
-# If the run's database already has saved ticks, the run continues from the last one.
+# If the newest run isn't finished, main.py asks whether to continue it from its last saved tick
+# or to start a new run (without a keyboard it continues).
 
 import sqlite3
+import sys
 import time
 from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 from sim import brains, ai_brain
@@ -13,7 +16,7 @@ from sim.action import Action, Decision
 from sim.actions import CONTINUE, HOUSE, Event, Message, body_rules, count_line, needs_decision, speak, step
 from sim.display import show
 from sim.world import World, create_world
-from sim.clock import TIME_FORMAT
+from sim.clock import TIME_FORMAT, SimClock
 from sim.llm import ModelUnavailable
 
 
@@ -100,17 +103,59 @@ def latest_run_number() -> int:
     return max(numbers, default=0)
 
 
+def ask_continue(name: str, summary: str, input_fn=None, interactive: bool | None = None) -> bool:
+    """Ask whether to continue the unfinished run `name`: True = continue, False = start a new run.
+    c or Enter continues, n starts a new one (upper case and spaces are fine); anything else asks again.
+    No keyboard (a script started main.py): True without asking, so it never hangs. That includes
+    an input with nothing to read (EOFError): Windows reports stdin from NUL as a terminal.
+    Ctrl+C (KeyboardInterrupt) goes up to the caller.
+    input_fn and interactive are parameters so tests can give fake answers (None = the real ones)."""
+    if input_fn is None:
+        input_fn = input                    # looked up now, not when the function was defined
+    if interactive is None:
+        interactive = sys.stdin is not None and sys.stdin.isatty()
+    if not interactive:
+        return True
+    print(summary)
+    print(f"  [c] continue it\n  [n] start a new run ({name} is kept)")
+    while True:
+        try:
+            choice = input_fn("Choice (Enter = continue): ").strip().lower()
+        except EOFError:                    # nothing to read: no keyboard after all, continue as before
+            print()
+            return True
+        if choice in ("", "c"):
+            return True
+        if choice == "n":
+            return False
+        print("Please answer c or n.")
+
+
 def open_run() -> tuple[sqlite3.Connection, World]:
     """Opens the db file for the run"""
-    # Continue the newest run if it isn't finished, otherwise start the next one.
+    # The newest run is looked at read-only first (db.inspect_run), so no file is opened for writing
+    # before it is decided which one: continue it (if unfinished, made with today's columns, and the
+    # answer is c), otherwise start the next one. A run that isn't continued is never changed.
     n = latest_run_number()
     if n > 0:
-        conn = db.connect(str(run_path(n)))
-        world = db.load_world(conn)
-        if world is not None and not world.clock.is_finished():
-            print(f"Continuing run{n} from tick {world.clock.ticks} ({world.clock})")
-            return conn, world
-        conn.close()            # finished (or empty): leave it as it is
+        name, path = f"run{n}", str(run_path(n))
+        info = db.inspect_run(path)
+        clock = SimClock()
+        clock.ticks = info.tick or 0
+        if info.tick is not None and not clock.is_finished():          # no tick or finished: start the next
+            if info.missing:
+                print(f"{name} isn't finished, but it was made before this version of the rules "
+                      f"(it has no {', '.join(info.missing)}), so it can't be continued. "
+                      f"It is left as it is.")
+            else:
+                clock.start_time = datetime.fromisoformat(info.start_time)
+                summary = (f"{name} isn't finished: Day {clock.day()}, {clock.now().strftime('%H:%M')} "
+                           f"(tick {info.tick}), ${info.cost:.4f} so far.")
+                if ask_continue(name, summary):
+                    conn = db.connect(path)
+                    world = db.load_world(conn)
+                    print(f"Continuing {name} from tick {world.clock.ticks} ({world.clock})")
+                    return conn, world
 
     n += 1
     conn = db.connect(str(run_path(n)))
@@ -140,7 +185,11 @@ def check_limits(conn: sqlite3.Connection, decided: list[str], can_stop: bool) -
 def main() -> None:
     if settings.BRAIN not in ("rules", "ai"):
         raise ValueError(f"Unknown brain: {settings.BRAIN}")
-    conn, world = open_run()
+    try:
+        conn, world = open_run()
+    except KeyboardInterrupt:                   # Ctrl+C at the question
+        print("\nNo run started.")              # nothing was opened for writing yet
+        return
     counts: Counter[str] = Counter()
     saved_tick = world.clock.ticks
     continued = saved_tick > 0          # a new run starts at tick 0; a continued one doesn't

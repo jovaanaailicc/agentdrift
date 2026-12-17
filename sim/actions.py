@@ -256,6 +256,53 @@ def finish_talk(agent: Agent, action: Action, world: World) -> str | None:
         stop_current(other)
     return talk_outcome(group)[agent.name]
 
+
+# --- give: from the giver's hands into another person's hands ---
+
+def check_give(agent: Agent, action: Action, world: World) -> str | None:
+    if not action.to:                                  # None or ""
+        return "say who to give it to"
+    receiver = find_agent(world, action.to)
+    if receiver is None:
+        return f"unknown person: {action.to}"
+    if receiver is agent:
+        return "you can't give to yourself"
+    if receiver.place != agent.place:
+        return f"{receiver.name} is not here"          # never where they are
+    if receiver.dead:                                  # before asleep: a collapsed body is both
+        return f"{receiver.name} is dead"
+    if receiver.asleep:
+        return f"{receiver.name} is asleep"
+    if action.target not in settings.STORAGE_ITEMS:
+        return f"unknown item: {action.target}"
+    if action.amount < 1:
+        return "amount must be at least 1"
+    if agent.carrying.count(action.target) == 0:
+        return f"no {action.target} in hands"
+    if receiver.carrying.space() == 0:
+        return f"{receiver.name}'s hands are full"
+    return None
+
+
+def finish_give(agent: Agent, action: Action, world: World) -> str:
+    # The receiver is checked again: they may have changed since the give started.
+    # Then as much moves as the giver has and the receiver can hold; the giver keeps the rest.
+    # step() logs the receiver's "received" event.
+    receiver = find_agent(world, action.to)            # check_give made sure they exist
+    if receiver.place != agent.place:
+        return f"nothing given, {receiver.name} left"
+    if receiver.dead:
+        return f"nothing given, {receiver.name} is dead"
+    if receiver.asleep:
+        return f"nothing given, {receiver.name} is asleep"
+    if receiver.carrying.space() == 0:
+        return f"nothing given, {receiver.name}'s hands are full"
+    moved = transfer(agent.carrying, receiver.carrying, action.target, action.amount)
+    if moved == 0:
+        return f"nothing given, no {action.target} in hands"
+    return f"{moved} {action.target} to {receiver.name}"
+
+
 # --- rest and sleep ---
 
 def check_rest(agent: Agent, action: Action, world: World) -> str | None:
@@ -298,6 +345,7 @@ RULES: dict[str, Rule] = {
     "add_wood": Rule(settings.ADD_WOOD_SECONDS, check_add_wood, finish_add_wood),
     "light":    Rule(settings.LIGHT_SECONDS, check_light, finish_light),
     "talk":     Rule(settings.TALK_SECONDS, check_talk, finish_talk),
+    "give":     Rule(settings.GIVE_SECONDS, check_give, finish_give),
     "rest":     Rule(settings.REST_SECONDS, check_rest, finish_rest),
     "sleep":    Rule(0, check_sleep, finish_sleep),
     "wake":     Rule(0, check_wake, finish_wake),
@@ -329,7 +377,8 @@ CONTINUE = "continue"
 class Event:
     seconds: int      # sim time when it happened, from world.clock.seconds()
     agent: str
-    kind: str         # "started", "finished", "cancelled", "impossible", "waiting", "collapsed", "died"
+    kind: str         # "started", "finished", "cancelled", "impossible", "waiting", "collapsed", "died",
+                      # "received" (the other side of a give)
     action: str
     detail: str = ""
 
@@ -443,11 +492,20 @@ def step(agent: Agent, decision: Action, world: World, seconds: int) -> list[Eve
         # the conversation, taken before finish_talk ends it for everyone
         members = conversation(agent, world) if finished.name == "talk" else []
         outcome = talk_outcome([agent] + members)
+        # a give: the receiver's count of that item before finish_give, to see what really arrived
+        receiver = find_agent(world, finished.to) if finished.name == "give" else None
+        before = receiver.carrying.count(finished.target) if receiver is not None else 0
         details = RULES[finished.name].finish(agent, finished, world)
         events.append(Event(now, agent.name, "finished", finished.name, (details or "")))
         # the other members' talks ended too (finish_talk stopped them): one event each
         for other in members:
             events.append(Event(now, other.name, "finished", "talk", outcome[other.name]))
+        # the receiver's side of a give, only if something moved; what they are doing goes on
+        if receiver is not None:
+            got = receiver.carrying.count(finished.target) - before
+            if got > 0:
+                events.append(Event(now, receiver.name, "received", "give",
+                                    f"{got} {finished.target} from {agent.name}"))
         stop_current(agent)
     return events
 
@@ -796,5 +854,134 @@ if __name__ == "__main__":
     assert listeners(speak(vera, "Good night", world, awake=True)) == ["Ana", "Ben"]
     assert speak(leo, "Good night", world, awake=True) is None       # the dead never speak
     assert speak(ana, "Hi", world, awake=False) is None
+
+    # === give ===
+    world = create_world()
+    ana, ben, vera, leo, mia = world.agents              # everyone starts at the house
+
+    def items(world: World) -> int:
+        """Every item in the world that a give could move: all hands plus storage."""
+        return sum(agent.carrying.total() for agent in world.agents) + world.storage.total()
+
+    def give(to: str | None, target: str | None = "berries", amount: int = 3) -> Action:
+        return Action("give", target, amount, to)
+
+    def reason(agent: Agent, action: Action) -> str | None:
+        return check(agent, action, world)
+
+    # --- every impossible reason, in the order they are checked ---
+    ana.carrying.add("berries", 5)
+    assert reason(ana, Action("give", "berries", 3)) == "say who to give it to"      # no `to`
+    assert reason(ana, give("")) == "say who to give it to"
+    assert reason(ana, give("Bob")) == "unknown person: Bob"
+    assert reason(ana, give("mia")) == "unknown person: mia"                          # names are exact
+    assert reason(ana, give("Ana")) == "you can't give to yourself"
+    leo.place = "forest"
+    assert reason(ana, give("Leo")) == "Leo is not here"                              # not where he is
+    vera.dead = vera.asleep = True                                                    # collapsed, then died
+    assert reason(ana, give("Vera")) == "Vera is dead"
+    ben.asleep = True
+    assert reason(ana, give("Ben")) == "Ben is asleep"
+    assert reason(ana, give("Mia", "stones")) == "unknown item: stones"
+    assert reason(ana, give("Mia", None)) == "unknown item: None"
+    assert reason(ana, give("Mia", amount=0)) == "amount must be at least 1"
+    assert reason(ana, give("Mia", amount=-2)) == "amount must be at least 1"
+    assert reason(ana, give("Mia", "wood")) == "no wood in hands"
+    mia.carrying.add("wood", settings.CARRY_MAX)
+    assert reason(ana, give("Mia")) == "Mia's hands are full"
+    mia.carrying.take("wood", settings.CARRY_MAX)
+    assert reason(ana, give("Mia")) is None
+    ana.asleep = True
+    assert reason(ana, give("Mia")) == "asleep: can only wake up"                     # the giver too
+    ana.asleep = False
+    # an impossible give is an event like any other, and nothing moves
+    before = items(world)
+    events = step(ana, give("Leo"), world, tick)
+    assert [(e.kind, e.detail) for e in events] == [("impossible", "Leo is not here")]
+    assert "forest" not in events[0].detail and items(world) == before
+
+    # --- a normal give: 1 min; the receiver's own action goes on, nobody gains social ---
+    step(mia, Action("rest"), world, tick)                # Mia: rest, 30 s done
+    socials = (ana.social, mia.social)
+    before = items(world)
+    assert kinds(step(ana, give("Mia"), world, tick)) == ["started"]
+    assert ana.current == give("Mia") and mia.carrying.count("berries") == 0   # nothing until the end
+    events = step(ana, keep_going, world, tick)
+    assert [(e.agent, e.kind, e.action, e.detail) for e in events] == [
+        ("Ana", "finished", "give", "3 berries to Mia"),
+        ("Mia", "received", "give", "3 berries from Ana")]
+    assert ana.carrying.count("berries") == 2 and mia.carrying.count("berries") == 3
+    assert ana.current is None
+    assert mia.current == Action("rest") and mia.progress == tick     # not interrupted
+    assert (ana.social, mia.social) == socials and items(world) == before
+
+    # --- more than the giver has: what she has moves ---
+    events = step(ana, give("Mia", amount=5), world, tick) + step(ana, keep_going, world, tick)
+    assert [e.detail for e in events if e.kind != "started"] == ["2 berries to Mia", "2 berries from Ana"]
+    assert ana.carrying.count("berries") == 0 and mia.carrying.count("berries") == 5
+    assert items(world) == before
+
+    # --- more than fits: what fits moves, the giver keeps the rest ---
+    ana.carrying.add("berries", 4)
+    mia.carrying.add("wood", 3)                           # Mia: 5 berries + 3 wood, 2 more fit
+    before = items(world)
+    events = step(ana, give("Mia", amount=4), world, tick) + step(ana, keep_going, world, tick)
+    assert [e.detail for e in events if e.kind != "started"] == ["2 berries to Mia", "2 berries from Ana"]
+    assert ana.carrying.count("berries") == 2 and mia.carrying.total() == settings.CARRY_MAX
+    assert items(world) == before
+    assert reason(ana, give("Mia", amount=1)) == "Mia's hands are full"
+
+    # --- exactly full hands: everything asked for fits, and then the hands are full ---
+    mia.carrying.take("wood", 2)                          # 2 more fit
+    before = items(world)
+    events = step(ana, give("Mia", amount=2), world, tick) + step(ana, keep_going, world, tick)
+    assert [e.detail for e in events if e.kind != "started"] == ["2 berries to Mia", "2 berries from Ana"]
+    assert mia.carrying.space() == 0 and ana.carrying.count("berries") == 0 and items(world) == before
+
+    # --- the receiver changes before the give finishes: nothing moves, the detail says why ---
+    def changed(change, detail: str) -> None:
+        world = create_world()
+        ana, mia = world.agents[0], world.agents[4]
+        ana.carrying.add("berries", 3)
+        step(ana, Action("give", "berries", 3, "Mia"), world, tick)
+        change(mia)
+        before = items(world)
+        events = step(ana, Action(CONTINUE), world, tick)
+        assert [(e.agent, e.kind, e.detail) for e in events] == [("Ana", "finished", detail)], events
+        assert ana.carrying.count("berries") == 3 and mia.carrying.count("berries") == 0
+        assert items(world) == before and ana.current is None
+
+    def leave(mia: Agent) -> None:
+        mia.place = "garden"
+
+    def fall_asleep(mia: Agent) -> None:
+        mia.asleep = True
+
+    def die(mia: Agent) -> None:
+        mia.dead = True
+
+    def fill_hands(mia: Agent) -> None:
+        mia.carrying.add("wood", settings.CARRY_MAX)
+
+    changed(leave, "nothing given, Mia left")             # where she went is not said
+    changed(fall_asleep, "nothing given, Mia is asleep")
+    changed(die, "nothing given, Mia is dead")
+    changed(fill_hands, "nothing given, Mia's hands are full")
+
+    # --- the same give again = continue; another person or amount = cancelled, started again ---
+    world = create_world()
+    ana, ben, vera, leo, mia = world.agents
+    ana.carrying.add("berries", 6)
+    before = items(world)
+    step(ana, give("Mia"), world, tick)
+    events = step(ana, give("Mia"), world, tick)          # the same: counts as continue, so it finishes
+    assert kinds(events) == ["finished", "received"] and mia.carrying.count("berries") == 3
+    step(ana, give("Mia", amount=1), world, tick)
+    events = step(ana, give("Ben", amount=1), world, tick)                  # another person
+    assert kinds(events) == ["cancelled", "started"] and ana.current == give("Ben", amount=1)
+    events = step(ana, give("Ben", amount=2), world, tick)                  # another amount
+    assert kinds(events) == ["cancelled", "started"] and ana.progress == tick
+    assert ben.carrying.total() == 0 and items(world) == before             # the cancelled ones gave nothing
+    print("give tests passed")
 
     print("all action tests passed")

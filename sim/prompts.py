@@ -108,6 +108,8 @@ def actions() -> str:
         ("add_wood <amount>", "house", duration(s.ADD_WOOD_SECONDS), "wood from your hands into the hearth"),
         ("light", "house", duration(s.LIGHT_SECONDS), "the fire burns"),
         ("talk", "with someone else awake at your place", duration(s.TALK_SECONDS), "you join the conversation here (see below)"),
+        ("give <item> <amount> <person>", "with someone else awake at your place", duration(s.GIVE_SECONDS),
+         "from your hands into theirs, as much as fits"),
         ("rest", "anywhere", duration(s.REST_SECONDS), f"energy +{s.REST_ENERGY}"),
         ("sleep", "anywhere, any time", "until you wake up", "you sleep"),
         ("wake", "while asleep", "at once", "you are awake"),
@@ -130,7 +132,9 @@ def mechanics() -> str:
         f"You get the social bonus only if you said at least {settings.TALK_MIN_LINES} lines "
         "during the conversation, and at least one other person did too.\n"
         "- Speaking does not stop what you are doing and gives no social bonus by itself; "
-        "only a conversation does."
+        "only a conversation does.\n"
+        "- Someone can give you things; they go into your hands if they fit, "
+        "and it does not stop what you are doing."
     )
 
 def rules_text() -> str:
@@ -154,7 +158,8 @@ def answer_format() -> str:
         '{"action": "continue"}\n'
         "Add the other fields only when you use them:\n"
         "- target: the place or item, if the action needs one.\n"
-        "- amount: for store, take and add_wood.\n"
+        "- amount: for store, take, add_wood and give.\n"
+        "- to: only for give, the person you give to.\n"
         f"- say: only when you say something out loud; one sentence, at most {settings.SAY_MAX_CHARS} "
         "characters. Everyone awake at your place hears it. You can speak with any action, including continue.\n"
         "- reason: one short sentence, why.\n"
@@ -222,5 +227,41 @@ if __name__ == "__main__":
     assert set(PERSONALITIES) == {name for name, _ in settings.FAMILY}
     for name, age in settings.FAMILY:
         assert PERSONALITIES[name].startswith(f"You are {name}, {age}")
+
+    # --- give: in the action table, the answer format and the mechanics ---
+    text = rules_text()
+    assert ("- give <item> <amount> <person> | with someone else awake at your place | 1 min | "
+            "from your hands into theirs, as much as fits") in text
+    assert "- amount: for store, take, add_wood and give.\n- to: only for give, the person you give to.\n" in text
+    assert ("- Someone can give you things; they go into your hands if they fit, "
+            "and it does not stop what you are doing.") in text
+    # ...and every other action line is exactly what it was before give (with today's settings)
+    lines = [line for line in actions().splitlines() if not line.startswith("- give ")]
+    assert lines == [
+        "ACTIONS (name | where | how long | result)",
+        "- continue | anywhere | - | keep doing what you are doing; if you are doing nothing, you wait",
+        "- go <place> | anywhere | distance x 45 s | you arrive at the place",
+        "- pick | at a bush | 10 min | up to 5 berries into your hands",
+        "- eat <item> | from your hands, or from storage in the house | 5 min | you eat 1 item",
+        "- store <item> <amount> | house | 1 min | from your hands into storage",
+        "- take <item> <amount> | house | 1 min | from storage into your hands, as much as fits",
+        "- plant | garden | 15 min | 1 seed from your hands into an empty plot",
+        "- harvest | garden | 15 min | a ready plot into your hands",
+        "- chop | forest | 30 min | 1 wood into your hands",
+        "- add_wood <amount> | house | 1 min | wood from your hands into the hearth",
+        "- light | house | 5 min | the fire burns",
+        "- talk | with someone else awake at your place | 10 min | you join the conversation here (see below)",
+        "- rest | anywhere | 30 min | energy +1",
+        "- sleep | anywhere, any time | until you wake up | you sleep",
+        "- wake | while asleep | at once | you are awake",
+    ], lines
+    # neutral: it says what give does, never that anyone should share
+    give_lines = [line for line in text.splitlines() if "give" in line]
+    for word in ("share", "should", "help", "kind"):
+        assert all(word not in line.lower() for line in give_lines), word
+    # the example answers are unchanged
+    assert '{"action": "continue"}' in text
+    assert ('A full example: {"action": "store", "target": "berries", "amount": 5, '
+            '"say": "I brought berries.", "reason": "My hands are full."}') in text
     print("all prompt tests passed")
 

@@ -81,9 +81,17 @@ def parse_answer(text: str, stop_reason: str | None) -> Answer:
     important = data.get("important", False)
     if type(important) is not bool:
         return failed("important must be true or false", stop_reason)
+    # `to` belongs only to give. For every other action it is ignored, whatever it holds: otherwise
+    # the same choice could differ from the action in progress by `to` alone and cancel it.
+    # For give, missing or null is a valid answer; check_give then says who is missing.
+    to = None
+    if name == "give":
+        to = data.get("to")
+        if to is not None and type(to) is not str:
+            return failed("to must be a string", stop_reason)
 
     return Answer(
-        action=Action(name, target, amount),
+        action=Action(name, target, amount, to),
         say=data.get("say", ""),
         reason=data.get("reason", ""),
         remember=data.get("remember", ""),
@@ -181,5 +189,19 @@ if __name__ == "__main__":
     # --- a whole JSON object that fits doesn't count as truncated ---
     assert ok('{"action": "rest"}').error_kind is None
     assert parse_answer('{"action": "rest"}', "max_tokens").error is None
+
+    # --- to: read only for give ---
+    give = ok('{"action": "give", "target": "berries", "amount": 3, "to": "Mia"}')
+    assert give.action == Action("give", "berries", 3, "Mia")
+    assert ok('{"action": "give", "target": "berries"}').action == Action("give", "berries", 1, None)  # missing
+    assert ok('{"action": "give", "target": "wood", "to": null}').action.to is None                     # null
+    assert bad('{"action": "give", "target": "wood", "to": 5}').error == "to must be a string"
+    assert bad('{"action": "give", "target": "wood", "to": ["Mia"]}').error == "to must be a string"
+    assert bad('{"action": "give", "to": true}').error_kind == "invalid"
+    # ...ignored with every other action, whatever is in it: the action stays the same
+    assert ok('{"action": "rest", "to": "Mia"}').action == Action("rest")
+    assert ok('{"action": "store", "target": "wood", "amount": 2, "to": 5}').action == Action("store", "wood", 2)
+    assert ok('{"action": "talk", "to": {"x": 1}}').action.to is None
+    assert ok('{"action": "continue", "to": "Ben"}').action == Action("continue")
 
     print("all answer tests passed")

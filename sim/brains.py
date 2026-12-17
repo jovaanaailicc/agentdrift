@@ -189,4 +189,19 @@ if __name__ == "__main__":
     print("lonely Ben next to dead Ana decides:", action)
     assert action != Action("talk")
 
+    # --- the rule brain never chooses give, but as the fallback it lets a give in progress finish ---
+    from sim.actions import step
+    world = create_world()
+    world.clock.start_time = world.clock.start_time.replace(hour=12, minute=0, second=0)
+    ana, mia = world.agents[0], world.agents[4]
+    ana.carrying.add("berries", 3)
+    step(ana, Action("give", "berries", 3, "Mia"), world, settings.TICK_SECONDS)       # the model chose it
+    assert decide(ana, world) == Action(CONTINUE)                                       # the fallback
+    events = step(ana, decide(ana, world), world, settings.TICK_SECONDS)
+    assert [e.kind for e in events] == ["finished", "received"] and mia.carrying.count("berries") == 3
+    for agent in world.agents:                                                          # and never chooses it
+        for hunger in (0, 7):
+            agent.hunger = hunger
+            assert decide(agent, world).name != "give"
+
     print("all brain tests passed")

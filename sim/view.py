@@ -78,6 +78,7 @@ def _agents_at(conn: sqlite3.Connection, tick: int, places: dict) -> list[dict]:
                 "name": a["current_action"],
                 "target": a["current_target"],
                 "amount": a["current_amount"],
+                "to": _column(a, "current_to"),
                 "progress": a["progress"],
                 "duration": a["duration"],
             }
@@ -99,6 +100,12 @@ def _agents_at(conn: sqlite3.Connection, tick: int, places: dict) -> list[dict]:
             "carrying": {item: n for item, n in json.loads(a["carrying"]).items() if n > 0},
         })
     return agents
+
+
+def _column(row: sqlite3.Row, name: str):
+    """row[name], or None if the file has no such column: a run made before give has no current_to
+    or to_agent, and the server opens files read-only, so they are never added there."""
+    return row[name] if name in row.keys() else None
 
 
 def _position(place: str, action: dict | None, places: dict) -> tuple[float, float]:
@@ -292,7 +299,7 @@ def activity(conn: sqlite3.Connection, tick: int, agent: str | None = None,
         (tick, CONTINUE, *extra, limit),
     ):
         add("decision", r, r["agent"], action=r["action"], target=r["target"], amount=r["amount"],
-            decided_by=r["decided_by"], reason=r["reason"])
+            to=_column(r, "to_agent"), decided_by=r["decided_by"], reason=r["reason"])
     for r in conn.execute(
         "SELECT x.*, w.sim_time FROM messages x" + join + who.format(col="x.speaker") + tail,
         (tick, *extra, limit),
@@ -551,7 +558,7 @@ if __name__ == "__main__":
     s1 = state_at(conn, 1)
     shown = {a["name"]: a for a in s1["agents"]}
     assert (shown["Ben"]["x"], shown["Ben"]["y"]) == (float(house[0]), float(house[1]))   # exactly at the start
-    assert shown["Ben"]["action"] == {"name": "go", "target": "forest", "amount": 1,
+    assert shown["Ben"]["action"] == {"name": "go", "target": "forest", "amount": 1, "to": None,
                                       "progress": 0, "duration": 900}
     assert shown["Leo"]["dead"] is True and shown["Vera"]["asleep"] is True
     assert shown["Ana"]["carrying"] == {}
@@ -742,7 +749,8 @@ if __name__ == "__main__":
     ]
     ana_eat = act[4]
     assert ana_eat == {"kind": "decision", "tick": 5, "sim_time": ana_eat["sim_time"], "agent": "Ana",
-                       "action": "eat", "target": None, "amount": 1, "decided_by": "ai", "reason": "hungry"}
+                       "action": "eat", "target": None, "amount": 1, "to": None, "decided_by": "ai",
+                       "reason": "hungry"}
     assert act[6]["listeners"] == ["Ben", "Vera"] and act[6]["text"] == "hi"     # parsed to a list
     assert act[8]["important"] is True and act[1]["important"] is False         # parsed to bool
     assert act[3]["text"] == "Yesterday was cold."
@@ -1105,5 +1113,48 @@ if __name__ == "__main__":
     assert logs(conn, 12) == [e for e in full if e["kind"] not in run_log_kinds]
     assert json.loads(json.dumps(full)) == full
     print("run_log tests passed")
+
+    # ===== give: `to` in the state and in Activity; an older file without the columns =====
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder) / "run1.db")
+        conn = db.connect(path)
+        world = create_world()
+        db.start_run(conn, world, name="give", brain="ai")
+        ana = world.agents[0]
+        give = Action("give", "berries", 3, "Mia")
+        ana.current, ana.progress, ana.duration = give, 30, 60
+        world.clock.advance()
+        db.save_tick(conn, world, [Decision(0, "Ana", give, decided_by="ai"),
+                                   Decision(0, "Ben", Action("rest"), decided_by="ai")], [])
+        shown = state_at(conn, 1)["agents"][0]
+        assert shown["action"] == {"name": "give", "target": "berries", "amount": 3, "to": "Mia",
+                                   "progress": 30, "duration": 60}
+        decisions = {e["agent"]: e for e in activity(conn, 1) if e["kind"] == "decision"}
+        assert decisions["Ana"]["to"] == "Mia" and decisions["Ben"]["to"] is None
+        new_state, new_activity = state_at(conn, 1), activity(conn, 1)
+        conn.close()
+
+        # the same file as a run from before give: both columns gone, opened read-only like the server
+        writer = sqlite3.connect(path)
+        writer.execute("ALTER TABLE actions DROP COLUMN to_agent")
+        writer.execute("ALTER TABLE agent_state DROP COLUMN current_to")
+        writer.commit()
+        writer.close()
+        old = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
+        old.row_factory = sqlite3.Row
+        old_state, old_activity = state_at(old, 1), activity(old, 1)
+        assert old_state["agents"][0]["action"]["to"] is None
+        assert all(e["to"] is None for e in old_activity if e["kind"] == "decision")
+        # everything else is the same as before
+        new_state["agents"][0]["action"]["to"] = None
+        for e in new_activity:
+            if e["kind"] == "decision":
+                e["to"] = None
+        assert (old_state, old_activity) == (new_state, new_activity)
+        assert [e["kind"] for e in logs(old, 1)] == ["hour"]     # the logs read it too
+        old.close()
+    print("give tests passed")
 
     print("all view tests passed")

@@ -158,9 +158,10 @@ function doingOf(agent) {
     if (agent.asleep) return ["asleep", ""];
     if (agent.action === null) return ["-", ""];
     const target = agent.action.target ? " " + agent.action.target : "";
+    const to = agent.action.to ? " → " + agent.action.to : "";     // give: who gets it
     const done = Math.floor(agent.action.progress / 60);
     const total = Math.floor(agent.action.duration / 60);
-    return [agent.action.name + target, `${done}/${total} min`];
+    return [agent.action.name + target + to, `${done}/${total} min`];
 }
 
 // ================= header and village line =================
@@ -457,7 +458,8 @@ function drawActivity(entries) {
         if (entry.kind === "decision") {
             const target = entry.target ? " " + entry.target : "";
             const amount = entry.amount > 1 ? ` ×${entry.amount}` : "";
-            text.textContent = entry.action + target + amount;
+            const to = entry.to ? ` → ${entry.to}` : "";           // give: "give berries ×3 → Mia"
+            text.textContent = entry.action + target + amount + to;
             if (entry.decided_by !== "ai") text.appendChild(html("span", "by", ` [${entry.decided_by}]`));
             if (entry.reason) text.appendChild(html("span", "reason", entry.reason));
         } else if (entry.kind === "speech") {

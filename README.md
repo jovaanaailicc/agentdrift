@@ -31,11 +31,11 @@ from project root folder: python main.py
 ## Features
 
 - **Tick-based world:** needs (hunger, energy, social), berry bushes that regrow, garden plots that grow in 24 h, a hearth that burns wood. Agents can starve.
-- **15 actions:** `go`, `pick`, `eat`, `store`, `take`, `plant`, `harvest`, `chop`, `add_wood`, `light`, `talk`, `rest`, `sleep`, `wake`, `continue`.
+- **16 actions:** `go`, `pick`, `eat`, `store`, `take`, `plant`, `harvest`, `chop`, `add_wood`, `light`, `talk`, `give`, `rest`, `sleep`, `wake`, `continue`. `give` hands items to another family member who is awake at the same place.
 - **Speech and conversations:** agents can say a line with any action; everyone awake at the same place hears it. A `talk` only gives the social bonus if each side said at least 2 lines.
 - **Memory:** a notebook (notes can be marked important) and a summary each agent rewrites at midnight.
 - **Two brains:** `"ai"` (Claude) or `"rules"` (a hand-written strategy in `sim/brains.py`). The rules brain is also the fallback when the model's answer can't be read twice in a row.
-- **Cost tracking and resume:** every call is logged with tokens and dollar cost; prompt caching is used for the parts that don't change. Stop with Ctrl+C and `python main.py` continues the run from the last saved tick.
+- **Cost tracking and resume:** every call is logged with tokens and dollar cost; prompt caching is used for the parts that don't change. Stop with Ctrl+C, and `python main.py` offers to continue the run from the last saved tick.
 
 ## Getting started
 
@@ -116,7 +116,18 @@ From the project root:
 python main.py
 ```
 
-You will see the village map in the terminal (a capital letter per agent, lowercase when asleep), a status table, and after every tick the tick's cost and the total cost so far. The run is saved in `runs/runN.db`. If the newest run isn't finished, it is continued instead of starting a new one.
+You will see the village map in the terminal (a capital letter per agent, lowercase when asleep), a status table, and after every tick the tick's cost and the total cost so far. The run is saved in `runs/runN.db`.
+
+If the newest run isn't finished, `main.py` asks first:
+
+```
+run3 isn't finished: Day 2, 14:30 (tick 3660), $1.8423 so far.
+  [c] continue it
+  [n] start a new run (run3 is kept)
+Choice (Enter = continue):
+```
+
+`c` or Enter continues it from its last saved tick; `n` starts the next run and leaves the old file as it is. Ctrl+C at the question exits without starting anything. Without a keyboard (started from a script) it continues without asking. A run made before `give` existed is never continued: `main.py` says so and starts the next one.
 
 ### web page
 

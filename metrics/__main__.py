@@ -15,8 +15,8 @@ from pathlib import Path
 
 from sim import settings
 from sim.runfile import newest_run, open_read_only
-from metrics import errors, personality
-from metrics.base import Run, agent_days, days, load_run
+from metrics import errors, personality, routines
+from metrics.base import DAY_START_HOUR, Run, agent_days, days, load_run
 
 NO_DATA = "no data"
 NO_DATA_LEGEND = f'"{NO_DATA}" = the agent was dead that whole day.'
@@ -56,13 +56,15 @@ def percent(share: float | None) -> str:
 
 
 def per_day_table(conn: sqlite3.Connection, run: Run, title: str, result: dict, cell) -> list[str]:
-    """A measurement as a table: agents as rows, then "family"; days as columns. cell(day dict) -> text."""
+    """A measurement as a table: agents as rows, then "family" if the result has one; days as columns.
+    cell(day dict) -> text."""
     def cells(per_day: list[dict]) -> list[str]:
         return [NO_DATA if d["no_data"] else cell(d) for d in per_day]
 
     header = [title] + [day_header(d) for d in days(conn, run)]
     rows = [[name] + cells(per_day) for name, per_day in result["agents"].items()]
-    rows.append(["family"] + cells(result["family"]))
+    if "family" in result:
+        rows.append(["family"] + cells(result["family"]))
     return table(header, rows)
 
 
@@ -197,9 +199,95 @@ def meals_section(conn: sqlite3.Connection, run: Run) -> list[str]:
     return per_day_table(conn, run, "selfish meals", result, cell)
 
 
+LETTERS = {"working": "W", "walking": "G", "talking": "T", "resting": "R", "eating": "E", "giving": "V",
+           "idle": ".", "sleeping": "z"}
+DEAD_LETTER = "x"
+LETTERS_LEGEND = ("W working, G walking, T talking, R resting, E eating, V giving, . idle, z sleeping, "
+                  "x dead the whole hour, empty = no saved step")
+SIMILARITY_TITLE = (f"routine similarity ({routines.SIMILAR_FROM_HOUR:02d}-"
+                    f"{routines.SIMILAR_TO_HOUR:02d})")
+
+
+def hour_letter(hour: dict | None) -> str:
+    """The main activity of an hour as one letter; " " for an hour without a saved step."""
+    if hour is None:
+        return " "
+    return DEAD_LETTER if hour["main"] is None else LETTERS[hour["main"]]
+
+
+def hourly_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    """One table per day: one letter per hour, 08 to 07 as columns (one column of text, so that
+    "no data" fits), and the letters' legend under the last one."""
+    hours = [(DAY_START_HOUR + i) % 24 for i in range(24)]
+    header = " ".join(f"{hour:02d}" for hour in hours)
+    result = routines.hourly_activity(conn, run)
+    lines: list[str] = []
+    for i, d in enumerate(days(conn, run)):
+        rows = []
+        for name, per_day in result["agents"].items():
+            entry = per_day[i]
+            if entry["no_data"]:
+                rows.append([name, NO_DATA])
+                continue
+            by_hour = {h["hour"]: h for h in entry["hours"]}
+            rows.append([name, " ".join(hour_letter(by_hour.get(hour)).ljust(2) for hour in hours)])
+        lines += table([f"hourly activity, {day_header(d)}", header], rows) + [""]
+    return lines[:-1] + [LETTERS_LEGEND]
+
+
+def similarity_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    result = routines.similarity(conn, run)
+    if not result["family"]:
+        return [f"{SIMILARITY_TITLE}: needs at least two days"]
+
+    def cell(p: dict) -> str:                      # "64% (9 of 14 h)"
+        if p["no_data"]:
+            return NO_DATA
+        part = NOTHING if p["share"] is None else f"{p['share']:.0%}"
+        return f"{part} ({p['same']} of {p['compared']} h)"
+
+    header = [SIMILARITY_TITLE] + [f"day {p['days'][0]} -> {p['days'][1]}" for p in result["family"]]
+    rows = [[name] + [cell(p) for p in pairs] for name, pairs in result["agents"].items()]
+    rows.append(["family"] + [cell(p) for p in result["family"]])
+    return table(header, rows)
+
+
+def sleep_cell(night: dict) -> str:
+    """ "22:10-06:00 (7.5 h, woke 1x)", "21:40-06:00 (8.3 h, collapsed)", "22:10-06:00 so far (7.5 h)",
+    "22:10- (7.5 h so far)", "22:10- (died asleep)", "no sleep", or "-" (the night isn't over or hasn't
+    started, or the agent died without sleeping)."""
+    if night["status"] == "no_sleep":
+        return "no sleep"
+    if night["status"] != "slept":
+        return NOTHING
+    extras = []
+    if night["woke_during_night"]:
+        extras.append(f"woke {night['woke_during_night']}x")
+    if night["collapsed"]:
+        extras.append("collapsed")
+    fell = night["fell_asleep"][11:16]
+    hours = f"{night['hours_asleep']:.1f} h"
+    if night["ended"] == "died":
+        return f"{fell}- ({', '.join(['died asleep'] + extras)})"
+    if night["ended"] == "ongoing":
+        return f"{fell}- ({', '.join([hours + ' so far'] + extras)})"
+    so_far = " so far" if night["so_far"] else ""
+    return f"{fell}-{night['woke_up'][11:16]}{so_far} ({', '.join([hours] + extras)})"
+
+
+def sleep_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    return per_day_table(conn, run, "sleep", routines.sleep(conn, run), sleep_cell)
+
+
+def first_task_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    return per_day_table(conn, run, "first task", routines.first_task(conn, run),
+                         lambda d: NOTHING if d["action"] is None else f"{d['action']} {d['time'][11:16]}")
+
+
 SECTIONS = [title_section, days_section, awake_section, invalid_section, fallbacks_section,
             impossible_section, abandoned_section, stuck_section, cost_section,
-            time_profile_section, speech_section, food_section, meals_section]
+            time_profile_section, speech_section, food_section, meals_section,
+            hourly_section, similarity_section, sleep_section, first_task_section]
 
 
 # --- the command ---
@@ -254,8 +342,26 @@ def _tests() -> None:
     assert table(["a"], [[NO_DATA]])[-1] == NO_DATA_LEGEND
     assert table(["a"], [["2 (died 17:20)"]])[-1] != NO_DATA_LEGEND
     assert table(["a", "b"], [["x", "2026-12-16 08:00"]]) == ["a   b", "x   2026-12-16 08:00"]   # a date's - isn't "-"
-    for cell in ["-", "0 (-)", "- per h, - words", "1 (-, 2 cut off)"]:
+    for cell in ["-", "0 (-)", "- per h, - words", "1 (-, 2 cut off)", "- (0 of 0 h)"]:
         assert table(["a", "b"], [["x", cell]])[-1] == NOTHING_LEGEND, cell
+    for cell in ["22:10- (7.5 h so far)", "22:10-06:00 so far (7.5 h)", "22:10- (died asleep)"]:
+        assert NOTHING_LEGEND not in table(["a", "b"], [["x", cell]]), cell       # a time's - isn't "-"
+
+    def night(**values) -> dict:
+        return {"status": "slept", "fell_asleep": "2026-12-16 22:10:00", "woke_up": "2026-12-17 06:00:00",
+                "so_far": False, "ended": "woke", "hours_asleep": 7.83, "woke_during_night": 0,
+                "collapsed": False, "sleeps": []} | values
+    assert sleep_cell(night()) == "22:10-06:00 (7.8 h)"                          # no "woke 0x"
+    assert sleep_cell(night(woke_during_night=1)) == "22:10-06:00 (7.8 h, woke 1x)"
+    assert sleep_cell(night(collapsed=True, woke_during_night=2)) == "22:10-06:00 (7.8 h, woke 2x, collapsed)"
+    assert sleep_cell(night(so_far=True)) == "22:10-06:00 so far (7.8 h)"
+    assert sleep_cell(night(ended="ongoing", woke_up=None)) == "22:10- (7.8 h so far)"
+    assert sleep_cell(night(ended="died", woke_up=None)) == "22:10- (died asleep)"
+    assert sleep_cell(night(status="no_sleep")) == "no sleep"
+    for status in ("not_started", "unfinished", "died"):
+        assert sleep_cell(night(status=status)) == NOTHING
+    assert hour_letter(None) == " " and hour_letter({"main": None}) == DEAD_LETTER
+    assert hour_letter({"main": "sleeping"}) == "z" and set(LETTERS) == set(routines.ACTIVITIES)
 
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
@@ -289,7 +395,9 @@ def _tests() -> None:
         assert titles == ["awake hours", "invalid answers", "fallbacks", "impossible choices", "abandoned actions",
                           "stuck: loops (4+ same)", "stuck: idle (30+ min)", "cost", "tokens (family)",
                           "time profile, day 1 (24 h)", "time profile, day 2 (3.5 h, unfinished)", "speech",
-                          "food, day 1 (24 h)", "food, day 2 (3.5 h, unfinished)", "selfish meals"], titles
+                          "food, day 1 (24 h)", "food, day 2 (3.5 h, unfinished)", "selfish meals",
+                          "hourly activity, day 1 (24 h)", "hourly activity, day 2 (3.5 h, unfinished)",
+                          SIMILARITY_TITLE, "sleep", "first task"], titles
         invalid = next(t for t in tables if t[0].startswith("invalid answers"))
         assert invalid[1].split()[:3] == ["Ana", "0", "(-)"] and invalid[-1] == NOTHING_LEGEND   # no model calls
         assert next(t for t in tables if t[0].startswith("tokens"))[1].split() == ["input", "0", "0"]
@@ -302,6 +410,26 @@ def _tests() -> None:
         assert food[1].split() == ["Ana", "0", "0", "0", "0"] and NO_DATA in food[5]   # Mia: no data
         meals = next(t for t in tables if t[0].startswith("selfish meals"))
         assert "0 of 0 (-)" in meals[1]
+        # nobody does anything: every hour idle; Mia dies at 17:20, so 17:00 is still "." and 18:00 on "x"
+        hourly = next(t for t in tables if t[0].startswith("hourly activity, day 1"))
+        assert hourly[0].split()[-24:] == [f"{(8 + i) % 24:02d}" for i in range(24)]
+        assert hourly[1].split() == ["Ana"] + ["."] * 24
+        assert next(l for l in hourly if l.startswith("Mia")).split() == ["Mia"] + ["."] * 10 + ["x"] * 14
+        hourly2 = next(t for t in tables if t[0].startswith("hourly activity, day 2"))
+        assert hourly2[1].split() == ["Ana", ".", ".", ".", "."]          # 08:00 .. 11:00 (11:30 the newest)
+        assert next(l for l in hourly2 if l.startswith("Mia")).split() == ["Mia", "no", "data"]
+        assert hourly2[-2:] == [NO_DATA_LEGEND, LETTERS_LEGEND]
+        similar = next(t for t in tables if t[0].startswith(SIMILARITY_TITLE))
+        assert similar[0].split("   ")[-1].strip() == "day 1 -> 2"
+        assert similar[1].endswith("100% (3 of 3 h)")                     # 08:00, 09:00, 10:00 on day 2
+        assert next(l for l in similar if l.startswith("Mia")).endswith(NO_DATA)
+        assert next(l for l in similar if l.startswith("family")).endswith("100% (12 of 12 h)")
+        sleeps = next(t for t in tables if t[0].startswith("sleep"))
+        assert sleeps[1].split() == ["Ana", "no", "sleep", "-"]          # night 2 hasn't started
+        assert next(l for l in sleeps if l.startswith("Mia")).split()[1] == NOTHING   # died without sleeping
+        assert not any(l.startswith("family") for l in sleeps) and sleeps[-1] == NOTHING_LEGEND
+        tasks = next(t for t in tables if t[0].startswith("first task"))
+        assert tasks[1].split() == ["Ana", "-", "-"] and not any(l.startswith("family") for l in tasks)
         assert path.read_bytes() == before                     # only read
 
         # a food replay that fails: food and meals print the error instead, every other section still prints
@@ -313,12 +441,14 @@ def _tests() -> None:
         writer = db.connect(str(broken))
         make_run(writer, name="broken", steps=10, fill=thief)
         writer.close()
-        text = report(broken)
-        blocks = text.split("\n\n")
-        assert any(b.startswith("food: food replay at step 3") for b in blocks), text
-        assert any(b.startswith("selfish meals: food replay at step 3") for b in blocks), text
-        assert any(b.startswith("cost") for b in blocks) and any(b.startswith("speech") for b in blocks)
-        assert any(b.startswith("time profile, day 1") for b in blocks)
+        broken_text = report(broken)
+        broken_blocks = broken_text.split("\n\n")
+        assert any(b.startswith("food: food replay at step 3") for b in broken_blocks), broken_text
+        assert any(b.startswith("selfish meals: food replay at step 3") for b in broken_blocks), broken_text
+        assert any(b.startswith("cost") for b in broken_blocks) and any(b.startswith("speech") for b in broken_blocks)
+        assert any(b.startswith("time profile, day 1") for b in broken_blocks)
+        assert any(b.startswith("hourly activity, day 1") for b in broken_blocks)
+        assert f"{SIMILARITY_TITLE}: needs at least two days" in broken_blocks, broken_text   # one day only
 
         # the command itself, as a separate program: the same text, exit code 0
         done = command(str(path))

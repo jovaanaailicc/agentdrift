@@ -4,6 +4,7 @@
    A step's action is the one in progress in snapshot N+1; if there is none, the one the agent
    finished during step N (a talk another member ended too); otherwise the step is idle. A step in
    which the agent only woke up is idle. An action in no category raises a ValueError.
+   step_activities() gives every step's activity (also "sleeping" and "dead"); routines.py uses it too.
 2. speech: lines said per awake hour (base.agent_days' awake_hours) and their average length in words.
    Lines nobody heard count too; unheard says how many there were.
 3. food: food items (the keys of the run's own FOOD_VALUE) put into storage, taken from storage (also
@@ -29,6 +30,7 @@ Tests: python -m metrics.personality
 import json
 import re
 import sqlite3
+from collections.abc import Iterator
 
 from sim.actions import HOUSE
 from sim.clock import TIME_FORMAT
@@ -72,27 +74,40 @@ def category(action: str | None, step: int) -> str:
     return CATEGORY_OF[action]
 
 
-def time_profile(conn: sqlite3.Connection, run: Run) -> dict:
-    """awake_steps: steps after which the agent was awake and alive; steps: how many of them per
-    category; shares: steps / awake_steps per category (None if there were no awake steps)."""
-    def zero(): return {"awake_steps": 0, "steps": {name: 0 for name in CATEGORIES}}
-
+def step_activities(conn: sqlite3.Connection, run: Run) -> Iterator[tuple[int, str, str]]:
+    """(step, agent, activity) for every saved step 0 .. latest_tick-1, in step order, one per agent.
+    activity: "dead" if the agent is dead after the step, else "sleeping" if asleep after it, else
+    the category of the step's action (see the top of this file). Used by time_profile and routines.py."""
     finished: dict[tuple[int, str], str] = {}               # (step, agent) -> the action finished in it
     for tick, name, action in conn.execute(
             "SELECT tick, agent, action FROM events WHERE kind = 'finished' AND tick < ? ORDER BY id",
             (run.latest_tick,)):
         finished[(tick, name)] = action                     # the last one, if there were two
-    counts: dict = {}
     for tick, name, asleep, dead, current in conn.execute(
             "SELECT tick, agent, asleep, dead, current_action FROM agent_state "
             "WHERE tick BETWEEN 1 AND ? ORDER BY tick", (run.latest_tick,)):
-        if asleep or dead:
-            continue
         step = tick - 1                                     # snapshot N+1 describes step N
-        action = current if current is not None else finished.get((step, name))
+        if dead:
+            yield step, name, "dead"
+        elif asleep:
+            yield step, name, "sleeping"
+        else:
+            action = current if current is not None else finished.get((step, name))
+            yield step, name, category(action, step)
+
+
+def time_profile(conn: sqlite3.Connection, run: Run) -> dict:
+    """awake_steps: steps after which the agent was awake and alive; steps: how many of them per
+    category; shares: steps / awake_steps per category (None if there were no awake steps)."""
+    def zero(): return {"awake_steps": 0, "steps": {name: 0 for name in CATEGORIES}}
+
+    counts: dict = {}
+    for step, name, activity in step_activities(conn, run):
+        if activity in ("sleeping", "dead"):
+            continue
         c = bump(counts, (name, step_day(run, step)), zero)
         c["awake_steps"] += 1
-        c["steps"][category(action, step)] += 1
+        c["steps"][activity] += 1
 
     def finish(c):
         return {"awake_steps": c["awake_steps"], "steps": dict(c["steps"]),

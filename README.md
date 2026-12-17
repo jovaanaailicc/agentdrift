@@ -169,6 +169,10 @@ python -m metrics runs/run3.db    # or a specific run
 - **speech**: lines said per awake hour and their average length in words (lines nobody heard count too).
 - **food**: food put into storage, taken from storage (also eaten straight from it), given directly and received, with to whom and from whom. The amounts come from replaying each step from the saved state; if the replay doesn't end at the saved storage, the food and meals sections print an error naming the step instead.
 - **selfish meals**: meals eaten while the eater's hunger was at most 5 and another living person at the same place (awake or asleep) had hunger 8 or more, judged when the meal started; e.g. `2 of 9 (22%)`. Meals the rule brain started don't count.
+- **hourly activity**: one letter per village hour (08 to 07) for the activity with the most ticks in it: `W` working, `G` walking, `T` talking, `R` resting, `E` eating, `V` giving, `.` idle, `z` sleeping, `x` dead the whole hour, empty = no saved tick. A tie goes to the first in that order. An hour the run covers only in part (the run's start, a death, the newest hour) still shows the letter of the ticks it has.
+- **routine similarity**: for each pair of neighbouring days, the share of the hours from 08:00 to 22:00 with the same main activity on both days, e.g. `64% (9 of 14 h)`. Only hours fully covered on both days (all ticks saved, the agent alive) are compared. The family adds up the agents' hours.
+- **sleep**: per night (from 18:00 to 08:00, belonging to the day it starts in): when the agent fell asleep (a sleep already going at 18:00 counts, with its real start), when they woke up for the last time (also after 08:00), hours asleep, how often they woke up in between, and whether the night started with a collapse, e.g. `22:10-06:00 (7.5 h, woke 1x)`. `so far` = the night isn't over, so they may still sleep again; `22:10- (7.5 h so far)` = still asleep; `died asleep`; `no sleep` = awake through the whole night; `-` = the night hasn't started or isn't over yet, or the agent died without sleeping. A nap in the day doesn't count.
+- **first task**: the first working action the agent started after the night before ended, e.g. `pick 06:20`. It belongs to the morning it happens on, so a task at 06:20 after waking at 06:00 is the new day's, even though the day starts at 08:00. Without sleep it counts from 08:00. Tasks the rule brain started are skipped.
 - Fallbacks are the rule brain's choices, not the agent's: they never count as impossible, abandoned, stuck or selfish meals (the food counts include them, because they describe what really moved). A **family** row adds up the agents, and its shares come from those sums. **-** = nothing to count (e.g. no model calls in a rules run).
 
 ## usage
@@ -223,6 +227,7 @@ python -m sim.db
 python -m sim.view
 python server.py --test
 python -m metrics.base
+python -m metrics.routines
 python -m metrics --test
 ```
 

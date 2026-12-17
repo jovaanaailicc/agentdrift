@@ -1,5 +1,5 @@
 """The shared frame of every measurement: raw counts per (agent, day) -> one dict per agent and day,
-plus the family. Used by errors.py and personality.py.
+plus the family. Used by errors.py, personality.py and routines.py.
 
     counts = {}
     c = bump(counts, ("Ana", 2), zero)      # Ana's counts for day 2, made on first use
@@ -56,10 +56,11 @@ def bump(counts: dict, key: tuple, zero: Callable[[], Counts]) -> Counts:
 
 def frame(conn: sqlite3.Connection, run: Run, counts: dict[tuple[str | None, int], Counts],
           zero: Callable[[], Counts], finish: Callable[[Counts], dict],
-          family_from_all: bool = False) -> dict:
+          family_from_all: bool = False, with_family: bool = True) -> dict:
     """counts: (agent, day) -> raw counts. zero(): counts for nothing happened. finish(counts): the
     public values (shares computed, helper sums left out). family_from_all: the family is every
-    count of the day, agent None included (cost), not only the agents with data."""
+    count of the day, agent None included (cost), not only the agents with data. with_family=False:
+    only {"agents": ...}, for values that can't be added up (times of day, main activities)."""
     alive = agent_days(conn, run)
     agents: dict[str, list[dict]] = {name: [] for name in alive}
     family: list[dict] = []
@@ -74,9 +75,11 @@ def frame(conn: sqlite3.Connection, run: Run, counts: dict[tuple[str | None, int
                 continue
             any_data = True
             mine = counts.get((name, d), zero())
-            if not family_from_all:
+            if with_family and not family_from_all:
                 add(total, mine)
             agents[name].append({"day": d, "no_data": False} | finish(mine))
+        if not with_family:
+            continue
         if family_from_all:
             for (_, counted_day), mine in counts.items():
                 if counted_day == d:
@@ -85,4 +88,4 @@ def frame(conn: sqlite3.Connection, run: Run, counts: dict[tuple[str | None, int
             family.append({"day": d, "no_data": False} | finish(total))
         else:                                          # the whole family dead all day
             family.append({"day": d, "no_data": True} | {key: None for key in finish(zero())})
-    return {"agents": agents, "family": family}
+    return {"agents": agents, "family": family} if with_family else {"agents": agents}

@@ -31,6 +31,7 @@ DOING = {
     "add_wood": "is adding wood to the fire",
     "light":    "is lighting the fire",
     "talk":     "is talking",
+    "give":     "is giving {target} to {to}",          # {to}: "you" for the receiver
     "rest":     "is resting",
 }
 
@@ -73,12 +74,15 @@ def items_text(storage: Storage) -> str:
 
 
 def action_label(action: Action) -> str:
-    # Action("store", "berries", 5) -> "store berries 5"; Action("chop") -> "chop"
+    # Action("store", "berries", 5) -> "store berries 5"; Action("chop") -> "chop";
+    # Action("give", "berries", 3, "Mia") -> "give berries 3 to Mia"
     label = action.name
     if action.target:
         label += f" {action.target}"
-    if action.name in ("store", "take", "add_wood"):
+    if action.name in ("store", "take", "add_wood", "give"):
         label += f" {action.amount}"
+    if action.to:
+        label += f" to {action.to}"
     return label
 
 
@@ -143,12 +147,13 @@ def since_last_turn(agent: Agent, world: World, conn: sqlite3.Connection) -> lis
     # the previous decision was made by the rule brain because the answer couldn't be read:
     # the agent must know a rule chose it, not that they chose it themselves
     fallback = conn.execute(
-        "SELECT action, target, amount FROM actions "
+        "SELECT action, target, amount, to_agent FROM actions "
         "WHERE agent = ? AND tick = ? AND decided_by = 'fallback'",
         (agent.name, previous),
     ).fetchone()
     if fallback is not None:
-        chosen = action_label(Action(fallback["action"], fallback["target"], fallback["amount"]))
+        chosen = action_label(Action(fallback["action"], fallback["target"], fallback["amount"],
+                                     fallback["to_agent"]))
         lines.append(f"{clock_text(world, previous)} Your answer could not be read; "
                      f"a rule chose {chosen} for you.")
     for row in rows:
@@ -161,6 +166,10 @@ def since_last_turn(agent: Agent, world: World, conn: sqlite3.Connection) -> lis
             text = f"{name}: stopped ({detail})"     # stopped without the agent choosing
         elif kind == "collapsed":
             text = "you collapsed from exhaustion and fell asleep"
+        elif kind == "received":
+            # detail "3 berries from Ana" -> "Ana gave you 3 berries" (names never contain " from ")
+            what, _, giver = detail.rpartition(" from ")
+            text = f"{giver} gave you {what}"
         else:
             continue                    # started, waiting, cancelled by own choice: the agent knows
         lines.append(f"{clock_text(world, row['tick'])} {text}")
@@ -201,7 +210,8 @@ def describe_other(other: Agent, agent: Agent) -> str:
     elif other.current is None:
         doing = "is doing nothing"
     else:
-        doing = DOING[other.current.name].format(target=other.current.target)
+        to = "you" if other.current.to == agent.name else other.current.to
+        doing = DOING[other.current.name].format(target=other.current.target, to=to)   # unused names are ignored
 
     looks = []
     if other.hunger >= settings.LOOKS_VERY_HUNGRY:
@@ -274,7 +284,7 @@ def situation(agent: Agent, world: World, conn: sqlite3.Connection) -> str:
 
 if __name__ == "__main__":
     from sim.action import Decision
-    from sim.actions import Event, Message, body_rules, speak, step
+    from sim.actions import CONTINUE, Event, Message, body_rules, speak, step
     from sim.world import create_world
 
     tick = settings.TICK_SECONDS
@@ -442,6 +452,42 @@ if __name__ == "__main__":
                     "- Day 1 12:00: Storage has only seeds. [important]\n"
                     "- Day 2 01:00: Leo took the last berries.")
     assert notebook_text(ben, world, conn) == NOTEBOOK_EMPTY    # Ana's notes are hers only
+
+    # --- give: what the giver, the receiver and the others see, during and after ---
+    world, conn = fresh()                                        # everyone at the house, 12:00
+    ana, ben, vera, leo, mia = world.agents
+    ana.carrying.add("berries", 5)
+    give = Action("give", "berries", 3, "Mia")
+    assert action_label(give) == "give berries 3 to Mia"
+
+    def turn(*chosen: tuple[Agent, Action]) -> None:
+        # one tick like main.tick(): each agent decides and steps, then the tick is saved
+        decisions, events = [], []
+        for agent, action in chosen:
+            decisions.append(Decision(world.clock.ticks, agent.name, action, decided_by="ai"))
+            events += step(agent, action, world, tick)
+        save(world, conn, decisions, events)
+
+    turn((ana, give), (mia, Action("rest")))                     # tick 0: the give starts
+    assert "- Ana is giving berries to Mia" in situation(ben, world, conn)        # others: her name
+    assert "- Ana is giving berries to you" in situation(mia, world, conn)        # the receiver: "you"
+    assert "Doing: give berries 3 to Mia, 0 of 1 min done." in situation(ana, world, conn)
+    turn((ana, Action(CONTINUE)), (mia, Action(CONTINUE)))       # tick 1: it finishes
+    ana_text, mia_text = situation(ana, world, conn), situation(mia, world, conn)
+    print(mia_text, "\n")
+    assert "- 12:00 give: 3 berries to Mia" in ana_text and "gave you" not in ana_text
+    assert "- 12:00 Ana gave you 3 berries" in mia_text and "In your hands: 3 berries" in mia_text
+    assert "Doing: rest" in mia_text                             # receiving didn't stop her rest
+    assert "gave you" not in situation(ben, world, conn)        # only the receiver is told
+    turn((ana, Action(CONTINUE)), (mia, Action(CONTINUE)))       # one more turn: old news
+    assert "gave you" not in situation(mia, world, conn)
+
+    # nothing moved: the giver learns why, the receiver is told nothing
+    turn((ana, give), (mia, Action(CONTINUE)))
+    mia.place = "garden"
+    turn((ana, Action(CONTINUE)), (mia, Action(CONTINUE)))
+    assert "give: nothing given, Mia left" in situation(ana, world, conn)
+    assert "gave you" not in situation(mia, world, conn)
 
     # --- the biggest prompt possible ---
     # Every part at its largest at the same time. Some of these can't all happen in the

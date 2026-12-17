@@ -6,6 +6,7 @@ class Action:
     name: str                  # "pick", "go", "eat", "talk", ...
     target: str | None = None  # a place, an item, or another agent's name
     amount: int = 1
+    to: str | None = None      # only for give: the person who gets the items
 
 @dataclass
 class Decision:
@@ -34,4 +35,10 @@ if __name__ == "__main__":
     loud = Decision(tick=5, agent="Mia", action=go, decided_by="ai", say="Wait for me!")
     assert loud.say == "Wait for me!"
     print(decision)
+
+    # --- to: only give uses it; part of equality, so another person is another action ---
+    give = Action("give", "berries", 3, "Mia")
+    assert give.to == "Mia" and go.to is None
+    assert give != Action("give", "berries", 3, "Leo")
+    assert give == Action("give", "berries", 3, to="Mia")
     print("action tests passed")

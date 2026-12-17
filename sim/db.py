@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS agent_state (
     dead           INTEGER NOT NULL,   -- 0 or 1
     starving       INTEGER NOT NULL,   -- seconds at hunger 10 so far
     talk_lines     INTEGER NOT NULL,   -- lines said during the current talk
+    current_to     TEXT,               -- give only: who gets the items ("to" is an SQL keyword)
     PRIMARY KEY (tick, agent)
 );
 
@@ -96,7 +97,8 @@ CREATE TABLE IF NOT EXISTS actions (     -- one row per decision
     target      TEXT,
     amount      INTEGER NOT NULL,
     decided_by  TEXT NOT NULL,          -- "rules", "ai" or "fallback"
-    reason      TEXT NOT NULL DEFAULT ''
+    reason      TEXT NOT NULL DEFAULT '',
+    to_agent    TEXT                    -- give only: who gets the items; NULL for every other action
 );
 
 CREATE TABLE IF NOT EXISTS events (      -- what happened because of decisions
@@ -257,7 +259,7 @@ def save_tick(conn: sqlite3.Connection, world: World,
             ),
         )
         conn.executemany(
-            "INSERT INTO agent_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO agent_state VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     tick, a.name, a.place, a.hunger, a.energy, a.social, int(a.asleep),
@@ -266,14 +268,16 @@ def save_tick(conn: sqlite3.Connection, world: World,
                     a.current.amount if a.current else None,
                     a.progress, a.duration, json.dumps(a.carrying.items),
                     int(a.dead), a.starving, a.talk_lines,
+                    a.current.to if a.current else None,
                 )
                 for a in world.agents
             ],
         )
         conn.executemany(
-            "INSERT INTO actions (tick, agent, action, target, amount, decided_by, reason) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [(d.tick, d.agent, d.action.name, d.action.target, d.action.amount, d.decided_by, d.reason)
+            "INSERT INTO actions (tick, agent, action, target, amount, decided_by, reason, to_agent) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [(d.tick, d.agent, d.action.name, d.action.target, d.action.amount, d.decided_by, d.reason,
+              d.action.to)
              for d in decisions],
         )
         conn.executemany(
@@ -371,6 +375,44 @@ def add_run_log(conn: sqlite3.Connection, kind: str, detail: str = "") -> None:
         )
 
 
+# columns this code writes and reads that older run files don't have (give: to_agent, current_to).
+# A file without them was made under other rules and is never continued.
+REQUIRED_COLUMNS = {"actions": ("to_agent",), "agent_state": ("current_to",)}
+
+
+@dataclass
+class RunFile:
+    """What inspect_run sees in a run file."""
+    tick: int | None           # the newest saved tick; None = no tables or nothing saved yet
+    missing: list[str]         # REQUIRED_COLUMNS the file lacks, e.g. ["actions.to_agent"]; [] = it fits
+    cost: float                # what every model call so far cost, in USD
+    start_time: str | None     # run_info.start_time (the village clock's start); None if there is none
+
+
+def inspect_run(path: str) -> RunFile:
+    """Look at a run file without changing it: opened read-only (mode=ro, like server.py), so no
+    table, column or index is added, unlike connect(). The file must exist."""
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if "world_state" not in tables:
+            return RunFile(tick=None, missing=[], cost=0.0, start_time=None)
+        tick = conn.execute("SELECT MAX(tick) FROM world_state").fetchone()[0]
+        missing = []
+        for table, columns in REQUIRED_COLUMNS.items():
+            # PRAGMA table_info: one row per column; row[1] is its name ([] if the table doesn't exist)
+            have = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+            missing += [f"{table}.{column}" for column in columns if column not in have]
+        cost = 0.0
+        if "llm_calls" in tables:
+            cost = conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls").fetchone()[0]
+        start = conn.execute("SELECT start_time FROM run_info").fetchone() if "run_info" in tables else None
+        return RunFile(tick=tick, missing=missing, cost=float(cost), start_time=start[0] if start else None)
+    finally:
+        conn.close()
+
+
 def load_world(conn: sqlite3.Connection) -> World | None:
     """Rebuild the world from the last saved tick, or None if nothing is saved yet."""
     row = conn.execute("SELECT * FROM world_state ORDER BY tick DESC LIMIT 1").fetchone()
@@ -397,7 +439,7 @@ def load_world(conn: sqlite3.Connection) -> World | None:
     for a in conn.execute("SELECT * FROM agent_state WHERE tick = ? ORDER BY rowid", (tick,)):
         current = None
         if a["current_action"] is not None:
-            current = Action(a["current_action"], a["current_target"], a["current_amount"])
+            current = Action(a["current_action"], a["current_target"], a["current_amount"], a["current_to"])
         agents.append(Agent(
             name=a["agent"], age=ages[a["agent"]], place=a["place"],
             hunger=a["hunger"], energy=a["energy"], social=a["social"],
@@ -719,5 +761,64 @@ if __name__ == "__main__":
         reader.close()
         writer.close()
     print("run_log tests passed")
+
+    # --- give: `to` is saved with the decision and with a give in progress, and loaded back ---
+    conn = connect(":memory:")
+    world = create_world()
+    start_run(conn, world, name="test", brain="ai")
+    ana = world.agents[0]
+    ana.carrying.add("berries", 3)
+    give = Action("give", "berries", 3, "Mia")
+    ana.current, ana.progress, ana.duration = give, settings.TICK_SECONDS, settings.GIVE_SECONDS
+    world.clock.advance()
+    save_tick(conn, world, [Decision(0, "Ana", give, decided_by="ai"),
+                            Decision(0, "Ben", Action("rest"), decided_by="ai")], [])
+    assert [tuple(r) for r in conn.execute("SELECT agent, to_agent FROM actions ORDER BY id")] == [
+        ("Ana", "Mia"), ("Ben", None)]                               # NULL for every other action
+    loaded = load_world(conn)
+    assert loaded.agents[0].current == give and loaded.agents[0].progress == settings.TICK_SECONDS
+    assert loaded.agents == world.agents                              # a give in progress survives a restart
+    assert loaded.agents[1].current is None
+    print("give columns tests passed")
+
+    # --- inspect_run: read-only, never changes the file ---
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+
+        new = str(folder / "new.db")                                  # made by this code: fits
+        writer = connect(new)
+        world = create_world()
+        start_run(writer, world, name="new", brain="ai")
+        for _ in range(4):
+            world.clock.advance()
+            save_tick(writer, world, [], [])
+        with writer:
+            writer.executemany("INSERT INTO llm_calls (tick, purpose, prompt, system_prompt, cost_usd) "
+                               "VALUES (?, 'decide', '', '', ?)", [(0, 0.25), (1, None), (2, 0.5)])
+        writer.close()
+        info = inspect_run(new)
+        assert info == RunFile(tick=4, missing=[], cost=0.75,
+                               start_time=world.clock.start_time.strftime(TIME_FORMAT)), info
+
+        old = str(folder / "old.db")                                  # made before give: both columns missing
+        writer = connect(old)
+        start_run(writer, create_world(), name="old", brain="ai")
+        writer.execute("ALTER TABLE actions DROP COLUMN to_agent")
+        writer.execute("ALTER TABLE agent_state DROP COLUMN current_to")
+        writer.close()
+        before = Path(old).read_bytes()
+        info = inspect_run(old)
+        assert info.tick == 0 and info.missing == ["actions.to_agent", "agent_state.current_to"], info
+        assert Path(old).read_bytes() == before                       # nothing added (connect() would)
+
+        empty = folder / "empty.db"                                   # no tables at all
+        empty.touch()
+        assert inspect_run(str(empty)) == RunFile(tick=None, missing=[], cost=0.0, start_time=None)
+        assert empty.read_bytes() == b""
+
+        unsaved = str(folder / "unsaved.db")                          # tables, but no tick saved yet
+        connect(unsaved).close()
+        assert inspect_run(unsaved).tick is None
+    print("inspect_run tests passed")
 
     print("all database tests passed")

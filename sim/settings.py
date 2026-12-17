@@ -84,6 +84,7 @@ LIGHT_SECONDS = 5 * 60
 TALK_SECONDS = 10 * 60
 REST_SECONDS = 30 * 60
 REST_ENERGY = 1
+GIVE_SECONDS = 60
 
 SLEEP_DECISION_SECONDS = 60 * 60   # asleep agents are asked once per sim hour
 

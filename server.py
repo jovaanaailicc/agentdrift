@@ -339,6 +339,7 @@ def _tests() -> None:
         assert r.status_code == 200 and list(r.json) == ["tick", "agent", "entries"]
         assert r.json["agent"] is None
         assert [e["kind"] for e in r.json["entries"]] == ["decision", "decision", "speech"]
+        assert [e["to"] for e in r.json["entries"][:2]] == [None, None]    # `to` is sent (only give has one)
         r = client.get("/api/activity?agent=Ana&limit=1&tick=2")
         assert r.status_code == 200 and r.json["agent"] == "Ana" and len(r.json["entries"]) == 1
         assert client.get("/api/activity?agent=").json["agent"] is None          # empty = everyone
@@ -432,6 +433,9 @@ def _tests() -> None:
         world.clock.ticks = settings.SIM_DAYS * SECONDS_PER_DAY // settings.TICK_SECONDS
         db.save_tick(writer, world, [], [])
         writer.execute("DROP TABLE run_log")                   # like a file made before step 5.4
+        writer.execute("ALTER TABLE actions DROP COLUMN to_agent")        # ...and before give
+        writer.execute("ALTER TABLE agent_state DROP COLUMN current_to")
+        writer.commit()
         writer.close()
         assert sorted(p.name for p in folder.glob("run2.db*")) == ["run2.db"]
         app.config["DB_PATH"] = str(done)
@@ -440,6 +444,9 @@ def _tests() -> None:
         assert client.get("/api/state?tick=0").json["status"]["status"] == "finished"
         r = client.get("/api/logs")                            # no run_log table, opened read-only: still works
         assert r.status_code == 200 and {e["kind"] for e in r.json["entries"]} == {"hour"}, r.json
+        r = client.get("/api/state")                           # no current_to / to_agent columns either
+        assert r.status_code == 200 and all(a["action"] is None for a in r.json["agents"]), r.json
+        assert client.get("/api/activity").status_code == 200
 
         # --- an empty file (made, nothing saved yet): 404 everywhere ---
         empty = folder / "run3.db"

@@ -159,6 +159,14 @@ CREATE TABLE IF NOT EXISTS llm_calls (   -- step 3
     error               TEXT
 );
 
+CREATE TABLE IF NOT EXISTS run_log (     -- step 5.4: warnings and why main.py stopped, see add_run_log
+    id          INTEGER PRIMARY KEY,
+    tick        INTEGER,                 -- the newest saved snapshot when it was written
+    created_at  TEXT NOT NULL,           -- real local time, same format as run_info.created_at
+    kind        TEXT NOT NULL,           -- one of RUN_LOG_KINDS
+    detail      TEXT NOT NULL DEFAULT ''
+);
+
 -- The page's queries (sim/view.py: cost, tokens, errors, hours) read only these columns. The index
 -- holds a copy of them, so SQLite answers from it ("covering index") and never reads the table
 -- rows, where every stored prompt would have to be skipped (about 150 ms per query by day 3).
@@ -170,6 +178,11 @@ CREATE INDEX IF NOT EXISTS llm_calls_for_view ON llm_calls (
     input_tokens, cache_read_tokens, cache_write_tokens, output_tokens
 );
 """
+
+
+# what run_log.kind can be: the cost warning, the two automatic stops (sim/limits.py decides them),
+# and the two other ways main.py stops before the run is finished
+RUN_LOG_KINDS = ("cost_warning", "cost_stop", "fallback_stop", "model_unavailable", "interrupted")
 
 
 def connect(path: str) -> sqlite3.Connection:
@@ -343,6 +356,19 @@ def recent_heard(conn: sqlite3.Connection, agent_name: str, tick: int) -> list[t
 def run_cost(conn: sqlite3.Connection) -> float:
     """What every model call of this run has cost so far, in USD (failed calls count 0)."""
     return conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls").fetchone()[0]
+
+
+def add_run_log(conn: sqlite3.Connection, kind: str, detail: str = "") -> None:
+    """Add one run_log row in its own transaction. Its tick is the newest saved snapshot
+    (NULL if nothing is saved yet), so it describes the run as it is saved on disk."""
+    if kind not in RUN_LOG_KINDS:
+        raise ValueError(f"unknown run_log kind: {kind!r}")
+    with conn:
+        conn.execute(
+            "INSERT INTO run_log (tick, created_at, kind, detail) "
+            "VALUES ((SELECT MAX(tick) FROM world_state), ?, ?, ?)",   # a subquery inside VALUES
+            (datetime.now().strftime(TIME_FORMAT), kind, detail),
+        )
 
 
 def load_world(conn: sqlite3.Connection) -> World | None:
@@ -656,5 +682,42 @@ if __name__ == "__main__":
     assert bad["error"] == "APIConnectionError: no internet"
 
     print("log_call tests passed")
+
+    # --- run_log: one row per add_run_log, tagged with the newest saved snapshot ---
+    conn = connect(":memory:")
+    add_run_log(conn, "interrupted", "before anything was saved")     # no snapshot yet: tick NULL
+    world = create_world()
+    start_run(conn, world, name="test", brain="ai")
+    add_run_log(conn, "cost_warning", "over $10")                     # tick 0
+    for _ in range(3):
+        world.clock.advance()
+        save_tick(conn, world, [], [])
+    add_run_log(conn, "fallback_stop")                                # tick 3, detail defaults to ""
+    rows = conn.execute("SELECT * FROM run_log ORDER BY id").fetchall()
+    assert [(r["tick"], r["kind"], r["detail"]) for r in rows] == [
+        (None, "interrupted", "before anything was saved"), (0, "cost_warning", "over $10"),
+        (3, "fallback_stop", "")]
+    created = datetime.strptime(rows[-1]["created_at"], TIME_FORMAT)  # real local time, now
+    assert abs((datetime.now() - created).total_seconds()) < 5
+
+    try:                                                              # a kind that isn't listed
+        add_run_log(conn, "oops")
+    except ValueError as error:
+        print("unknown kind refused:", error)
+    else:
+        raise AssertionError("add_run_log accepted an unknown kind")
+    assert conn.execute("SELECT COUNT(*) FROM run_log").fetchone()[0] == 3
+
+    # its own transaction: committed at once, another connection sees it
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder) / "log.db")
+        writer = connect(path)
+        start_run(writer, create_world(), name="test", brain="ai")
+        add_run_log(writer, "model_unavailable", "APIConnectionError")
+        reader = sqlite3.connect(path)
+        assert reader.execute("SELECT kind, tick FROM run_log").fetchall() == [("model_unavailable", 0)]
+        reader.close()
+        writer.close()
+    print("run_log tests passed")
 
     print("all database tests passed")

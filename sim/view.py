@@ -188,16 +188,41 @@ def _hours(conn: sqlite3.Connection, tick: int) -> list[dict]:
 
 # --- the Logs tab ---
 
+# run_log kinds that describe the saved snapshot (sim/limits.py): before the step that follows it
+_SNAPSHOT_KINDS = ("cost_warning", "cost_stop", "fallback_stop")
+
+
 def logs(conn: sqlite3.Connection, tick: int) -> list[dict]:
     """The technical log up to and including `tick`, oldest first: one "hour" entry per village
-    hour, plus "api_error", "invalid_answer" and "fallback" entries. Rows with tick NULL never appear
-    (tick <= ? is never true for NULL)."""
-    # every entry gets a sort key (tick, group, id, sub); group 0 = the hour line, 1 = llm_calls,
-    # 2 = actions: llm.call commits its row during the step, save_tick writes actions after it
+    hour, plus "api_error", "invalid_answer" and "fallback" entries, and the run_log rows
+    ("cost_warning", "cost_stop", "fallback_stop", "model_unavailable", "interrupted").
+    Rows with tick NULL never appear (tick <= ? is never true for NULL)."""
+    # every entry gets a sort key (tick, group, id, sub). Groups inside one tick:
+    # 0 = the hour line
+    # 1 = cost_warning, cost_stop, fallback_stop: they are about snapshot `tick`, before the step after it
+    # 2 = llm_calls: llm.call commits its row during the step
+    # 3 = model_unavailable, interrupted: after the calls (the API errors that caused the stop come first)
+    # 4 = actions: save_tick writes them after the step
     keyed: list[tuple[tuple, dict]] = []
 
     for hour in _hours(conn, tick):
         keyed.append(((hour["tick"], 0, 0, 0), {"kind": "hour", **hour}))   # ** = copy every key in
+
+    # run_log: main.py's warnings and stops. A run file made before step 5.4 has no such table, and the
+    # server opens files read-only, so db.connect() never adds it there: ask sqlite_master first
+    has_run_log = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'run_log'").fetchone() is not None
+    if has_run_log:
+        for r in conn.execute(
+            "SELECT l.id, l.tick, w.sim_time, l.kind, l.detail, l.created_at FROM run_log l "
+            "LEFT JOIN world_state w ON w.tick = l.tick WHERE l.tick <= ?",
+            (tick,),
+        ):
+            group = 1 if r["kind"] in _SNAPSHOT_KINDS else 3
+            keyed.append(((r["tick"], group, r["id"], 0), {
+                "kind": r["kind"], "tick": r["tick"], "sim_time": r["sim_time"],
+                "detail": r["detail"], "created_at": r["created_at"],
+            }))
 
     # failed attempts; LEFT JOIN: sim_time is None if that tick has no snapshot, the row still shows
     for r in conn.execute(
@@ -205,7 +230,7 @@ def logs(conn: sqlite3.Connection, tick: int) -> list[dict]:
         "LEFT JOIN world_state w ON w.tick = c.tick WHERE c.error IS NOT NULL AND c.tick <= ?",
         (tick,),
     ):
-        keyed.append(((r["tick"], 1, r["id"], 1), {
+        keyed.append(((r["tick"], 2, r["id"], 1), {
             "kind": "api_error", "tick": r["tick"], "sim_time": r["sim_time"],
             "agent": r["agent"], "purpose": r["purpose"], "error": r["error"],
         }))
@@ -219,7 +244,7 @@ def logs(conn: sqlite3.Connection, tick: int) -> list[dict]:
         "               AND tick <= ? GROUP BY tick, agent)",
         (tick,),
     ):
-        keyed.append(((r["tick"], 1, r["id"], 0), {          # sub 0: before an api_error of the same row
+        keyed.append(((r["tick"], 2, r["id"], 0), {          # sub 0: before an api_error of the same row
             "kind": "invalid_answer", "tick": r["tick"], "sim_time": r["sim_time"], "agent": r["agent"],
         }))
 
@@ -228,7 +253,7 @@ def logs(conn: sqlite3.Connection, tick: int) -> list[dict]:
         "LEFT JOIN world_state w ON w.tick = a.tick WHERE a.decided_by = 'fallback' AND a.tick <= ?",
         (tick,),
     ):
-        keyed.append(((r["tick"], 2, r["id"], 0), {
+        keyed.append(((r["tick"], 4, r["id"], 0), {
             "kind": "fallback", "tick": r["tick"], "sim_time": r["sim_time"], "agent": r["agent"],
             "action": r["action"], "target": r["target"], "reason": r["reason"],
         }))
@@ -1011,5 +1036,74 @@ if __name__ == "__main__":
     for value in (vera, five, ana, memory(conn, 19, "Ana")):
         assert json.loads(json.dumps(value)) == value
     print("memory tests passed")
+
+    # ===== logs: run_log rows of a run that was stopped and continued three times =====
+    conn = db.connect(":memory:")                      # call_row() and dec() above use this one now
+    world = create_world()
+    db.start_run(conn, world, name="run_log", brain="ai")
+    db.add_run_log(conn, "interrupted", "tick 0, kept")                 # tick 0: shows at the very start
+
+    def step(t, calls=(), decisions=()):
+        """Step t: its model calls, then save_tick (snapshot t + 1)."""
+        for agent, error in calls:
+            call_row(t, agent, "decide", None if error else 0.1, error)
+        world.clock.advance()
+        db.save_tick(conn, world, list(decisions), [])
+
+    # session 1: steps 0..9; step 9 has an API error and Ben's fallback. After snapshot 10: the warning
+    # and the fallback stop (main.py logs both right after save_tick, so both get tick 10)
+    for t in range(9):
+        step(t)
+    step(9, calls=[("Ben", "APIConnectionError"), ("Ben", None)], decisions=[dec(9, "Ben", "rest", by="fallback")])
+    db.add_run_log(conn, "cost_warning", "over $10")
+    db.add_run_log(conn, "fallback_stop", "Ben: 10 fallbacks")
+    # session 2: step 10 is saved (snapshot 11); step 11 fails twice and the model is unavailable
+    step(10, calls=[("Ben", "RateLimitError")], decisions=[dec(10, "Ben", "rest", by="fallback")])
+    call_row(11, "Ana", "decide", None, "InternalServerError 1")
+    call_row(11, "Ana", "decide", None, "InternalServerError 2")
+    db.add_run_log(conn, "model_unavailable", "InternalServerError")    # tick 11
+    # session 3: over the cost limit before the first tick: stops at once, also tick 11
+    db.add_run_log(conn, "cost_stop", "over $20")
+    # session 4 (the limit raised): step 11 is saved (snapshot 12); Ctrl+C during step 12
+    step(11, calls=[("Ana", None)], decisions=[dec(11, "Ana", "eat")])
+    call_row(12, "Mia", "decide", None, "APITimeoutError")
+    db.add_run_log(conn, "interrupted", "Ctrl+C")                       # tick 12
+    with conn:                                                          # tick NULL: never shown
+        conn.execute("INSERT INTO run_log (tick, created_at, kind, detail) "
+                     "VALUES (NULL, '2026-12-17 10:00:00', 'interrupted', 'no tick')")
+
+    full = logs(conn, 12)
+    assert [(e["kind"], e["tick"]) for e in full] == [
+        ("hour", 0), ("interrupted", 0),
+        ("api_error", 9), ("fallback", 9),
+        # the snapshot's notices before the next step's calls, then that step's fallback
+        ("cost_warning", 10), ("fallback_stop", 10), ("api_error", 10), ("fallback", 10),
+        # cost_stop was logged after model_unavailable (a higher id), but it is about snapshot 11:
+        # first; model_unavailable after the API errors that caused it
+        ("cost_stop", 11), ("api_error", 11), ("api_error", 11), ("model_unavailable", 11),
+        ("api_error", 12), ("interrupted", 12),
+    ], [(e["kind"], e["tick"]) for e in full]
+    stop = full[5]
+    assert list(stop) == ["kind", "tick", "sim_time", "detail", "created_at"]
+    assert stop["detail"] == "Ben: 10 fallbacks" and stop["sim_time"] == conn.execute(
+        "SELECT sim_time FROM world_state WHERE tick = 10").fetchone()[0]
+    assert abs((datetime.now() - datetime.strptime(stop["created_at"], TIME_FORMAT)).total_seconds()) < 5
+    assert [e["error"] for e in full if e["kind"] == "api_error" and e["tick"] == 11] == [
+        "InternalServerError 1", "InternalServerError 2"]                  # same group: by id
+    assert "no tick" not in json.dumps(full)
+
+    # an older tick: rows after it are left out
+    assert [e["kind"] for e in logs(conn, 10)][-4:] == ["cost_warning", "fallback_stop", "api_error", "fallback"]
+    assert [e["kind"] for e in logs(conn, 9)] == ["hour", "interrupted", "api_error", "fallback"]
+    assert [e["kind"] for e in logs(conn, 0)] == ["hour", "interrupted"]
+    assert logs(conn, 11)[1:] == full[1:-2]            # [0] is the hour line: it counts calls up to `tick`
+
+    # a file made before run_log existed: the same log without those rows
+    with conn:
+        conn.execute("DROP TABLE run_log")
+    run_log_kinds = set(db.RUN_LOG_KINDS)
+    assert logs(conn, 12) == [e for e in full if e["kind"] not in run_log_kinds]
+    assert json.loads(json.dumps(full)) == full
+    print("run_log tests passed")
 
     print("all view tests passed")

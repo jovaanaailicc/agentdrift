@@ -148,7 +148,8 @@ All settings are in [`sim/settings.py`](sim/settings.py). The ones you will chan
 | `REAL_TIME` | `False` | `True` waits 30 real seconds between ticks |
 | `LLM_MODEL` | `"claude-haiku-5-5"` | the model each agent uses |
 | `LLM_ATTEMPTS`, `LLM_WAIT` | `10`, `30` | retries after temporary API errors, and seconds between them |
-| `COST_WARNING_USD`, `COST_STOP_USD`, `COST_BUDGET_USD` | `10`, `20`, `25` | cost limits for the whole run in $; for now only the page shows them, `main.py` doesn't use them yet |
+| `COST_WARNING_USD`, `COST_STOP_USD`, `COST_BUDGET_USD` | `10`, `20`, `25` | cost limits for the whole run (all sessions) in $: `main.py` warns once at the first, stops at the second (also before the first tick of a continued run); the budget is only shown on the page. To go on after a cost stop, raise `COST_STOP_USD` and run `python main.py` again |
+| `FALLBACK_STOP` | `10` | `main.py` stops when one agent's newest this-many decisions were all fallbacks; `python main.py` continues, and one good decision ends the streak |
 
 Add your own comment to a run file (for example what you changed before that run), or list its comments:
 

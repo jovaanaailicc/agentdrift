@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from sim import brains, ai_brain
-from sim import db, settings
+from sim import db, limits, settings
 from sim.action import Action, Decision
 from sim.actions import CONTINUE, HOUSE, Event, Message, body_rules, count_line, needs_decision, speak, step
 from sim.display import show
@@ -119,6 +119,24 @@ def open_run() -> tuple[sqlite3.Connection, World]:
     print(f"New run 'run{n}' in {run_path(n)}")
     return conn, world
 
+def check_limits(conn: sqlite3.Connection, decided: list[str], can_stop: bool) -> bool:
+    """The cost warning and the automatic stops (sim/limits.py decides them): prints each notice and
+    writes it to run_log. decided: the agents who decided in the tick just saved, in decision order
+    ([] before the first tick). can_stop False: only the warning (the tick just saved finished the run).
+    True = stop now."""
+    notices = [limits.cost_warning(conn)]          # once per run; logged before a stop of the same tick
+    if can_stop:
+        notices.append(limits.cost_stop(conn) or limits.fallback_stop(conn, decided))
+    stop = False
+    for notice in notices:
+        if notice is None:
+            continue
+        print(f"\n{notice.text}")
+        db.add_run_log(conn, notice.kind, notice.text)
+        stop = stop or notice.kind != "cost_warning"
+    return stop
+
+
 def main() -> None:
     if settings.BRAIN not in ("rules", "ai"):
         raise ValueError(f"Unknown brain: {settings.BRAIN}")
@@ -131,6 +149,10 @@ def main() -> None:
 
     try:
         show(world)
+        # a continued run may already be over the cost limit: stop before any model call
+        if check_limits(conn, [], can_stop=True):
+            print(f"Saved up to tick {saved_tick}.")
+            return
         while not world.clock.is_finished():
             decisions, events, messages, summaries, sum_tick = tick(world, conn)
             db.save_tick(conn, world, decisions, events, messages, summaries)
@@ -138,6 +160,11 @@ def main() -> None:
             counts.update(event.kind for event in events)
             total_cost += sum_tick
             print(live_call(world, sum_tick, total_cost, conn, continued))
+            # after save_tick, so the tick that reached a limit is always kept
+            decided = [decision.agent for decision in decisions]
+            if check_limits(conn, decided, can_stop=not world.clock.is_finished()):
+                print(f"Saved up to tick {saved_tick}.")
+                return
             if settings.REAL_TIME:
                 show(world)
                 time.sleep(settings.TICK_SECONDS)
@@ -146,9 +173,11 @@ def main() -> None:
                 time.sleep(settings.SHOW_PAUSE)
     except KeyboardInterrupt:
         print(f"\nStopped. Saved up to tick {saved_tick}; run again to continue from there.")
+        db.add_run_log(conn, "interrupted", "Ctrl+C")
         return
-    except ModelUnavailable as error: 
+    except ModelUnavailable as error:
         print(f"\nStopped. The model is unavailable. Error: {type(error).__name__}: {error}. Saved up to tick {saved_tick}")
+        db.add_run_log(conn, "model_unavailable", f"{type(error).__name__}: {error}")
         return
     finally:
         conn.close()

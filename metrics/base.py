@@ -15,13 +15,18 @@ The Run is read once (load_run) and holds the newest snapshot at that moment. Ev
 here uses only snapshots up to it and steps before it, so all numbers describe the same moment
 even while main.py keeps writing.
 
+days() and agent_days() are computed once per Run and kept on it (Run._cache): almost every
+measurement needs them, and agent_days() reads the whole agent_state table. The results are shared
+between callers and read-only: never change them. A Run belongs to one file: the cache doesn't look
+at conn, so pass connections to the file the Run was loaded from. A new load_run() starts empty.
+
 Everything is read with plain SELECTs, using the run's own settings (run_info.settings), and the
 results are plain data (dicts, lists, numbers, text, None) for json.dumps: the page will use them.
 Nothing here prints. Tests: python -m metrics.base
 """
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from sim.clock import SECONDS_PER_DAY, TIME_FORMAT
@@ -39,6 +44,8 @@ class Run:
     latest_tick: int           # the newest snapshot when it was loaded; steps 0 .. latest_tick-1 are saved
     last_tick: int             # the snapshot that ends the run (SIM_DAYS days)
     settings: dict             # all the run's own settings
+    # days() and agent_days(), computed on first use; not part of the Run's value (repr, ==)
+    _cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
 
 def load_run(conn: sqlite3.Connection) -> Run | None:
@@ -118,7 +125,14 @@ def days(conn: sqlite3.Connection, run: Run) -> list[dict]:
     hours: village hours covered by saved steps. complete: all 24 h are covered.
     unfinished: the saved steps don't reach the day's end yet (the next 08:00, or the end of the run).
     A day can be shorter than 24 h and still finished: day 1 of a run that starts at 23:45.
-    conn isn't needed here; it is taken so every measurement is called the same way."""
+    conn isn't needed here; it is taken so every measurement is called the same way.
+    Computed once per Run; the list is shared: don't change it."""
+    if "days" not in run._cache:
+        run._cache["days"] = _compute_days(run)
+    return run._cache["days"]
+
+
+def _compute_days(run: Run) -> list[dict]:
     result: list[dict] = []
     for step in range(run.latest_tick):                 # one loop over at most 8640 steps: cheap
         day = step_day(run, step)
@@ -149,7 +163,14 @@ def agent_days(conn: sqlite3.Connection, run: Run) -> dict[str, list[dict]]:
     awake_hours: how many village clock hours (14:00-15:00 ...) had at least one step after which
       the agent was awake and alive. None when no_data.
     no_data: True only if the agent was dead after every step of the day.
-    Step N is described by snapshot N+1, the result of the step; its hour is the hour it starts in."""
+    Step N is described by snapshot N+1, the result of the step; its hour is the hour it starts in.
+    Computed once per Run; the dict is shared: don't change it."""
+    if "agent_days" not in run._cache:
+        run._cache["agent_days"] = _compute_agent_days(conn, run)
+    return run._cache["agent_days"]
+
+
+def _compute_agent_days(conn: sqlite3.Connection, run: Run) -> dict[str, list[dict]]:
     names = agent_names(conn)
     per_day = {name: {} for name in names}               # name -> day -> counts
     was_dead = {name: False for name in names}
@@ -173,10 +194,11 @@ def agent_days(conn: sqlite3.Connection, run: Run) -> dict[str, list[dict]]:
                 d["awake"].add((start.date(), start.hour))     # one village clock hour
         was_dead[name] = bool(dead)
 
+    all_days = days(conn, run)
     result = {}
     for name in names:
         result[name] = []
-        for day in days(conn, run):
+        for day in all_days:
             d = per_day[name].get(day["day"], {"steps": 0, "alive": 0, "awake": set(), "died_at": None})
             no_data = d["alive"] == 0
             result[name].append({
@@ -334,6 +356,15 @@ if __name__ == "__main__":
     newer = load_run(conn)                                                # a new load sees the new ticks
     assert newer.latest_tick == DAY - 1 + HOUR
     assert len(days(conn, newer)) == 2 and agent_days(conn, newer)["Ana"][1]["no_data"]
+
+    # --- the cache: once per Run, shared, outside repr, == and run_summary ---
+    assert days(conn, newer) is days(conn, newer) and agent_days(conn, newer) is agent_days(conn, newer)
+    again = load_run(conn)
+    assert again == newer and days(conn, again) is not days(conn, newer)      # a new Run computes again
+    assert again == load_run(conn)                                            # one filled, one empty: still ==
+    assert "_cache" not in repr(newer) and "first_step" not in repr(newer)
+    assert set(run_summary(newer)) == {"name", "brain", "start", "tick_seconds", "latest_tick", "last_tick",
+                                       "steps", "finished"}
 
     # --- a run file without the give columns, read-only: works, and the file is unchanged ---
     with tempfile.TemporaryDirectory() as folder:

@@ -64,6 +64,8 @@ let costRequest = 0;        // the same for the Cost tab
 let notesRequest = 0;       // ...and for the Notes tab
 let notesMode = "sees";     // the Notes switch: "sees" (what the agent sees) or "all" (all notes)
 let warningUsd = null;      // the run's cost warning from /api/cost; null until the Cost tab was opened
+let lastLogEntries = [];    // the last /api/logs entries, so the status line keeps its stop reason
+                            // while the new logs are on their way (no blinking)
 
 // ================= small helpers =================
 
@@ -383,6 +385,15 @@ function logText(entry) {
             const reason = entry.reason.replace(/^fallback:\s*/, "");      // the reason starts with "fallback: "
             return `${entry.agent} fallback: ${entry.action}${target} (${reason})`;
         }
+        // run_log rows (main.py): the limits' own text already starts with "Warning:" or "Stopped:"
+        case "cost_warning":
+        case "cost_stop":
+        case "fallback_stop":
+            return entry.detail;
+        case "model_unavailable":
+            return `Stopped: the model is unavailable (${entry.detail})`;
+        case "interrupted":
+            return `Stopped by hand (${entry.detail})`;
         default:
             return JSON.stringify(entry);           // a kind this page doesn't know yet: show it raw
     }
@@ -719,12 +730,38 @@ function setStatus(kind, text) {
     byId("page").classList.toggle("stale", kind === "offline");   // dims the old data a little
 }
 
-function drawStatus(state) {
+// The run_log kinds that say why main.py stopped, as the status line shows them (cost_warning isn't one)
+const STOP_REASONS = {
+    cost_stop: "cost limit reached",
+    fallback_stop: "too many fallbacks",
+    model_unavailable: "model unavailable",
+    interrupted: "Ctrl+C",
+};
+
+// Why the run stopped: the newest stop entry (by real time, created_at), but only if it was written at
+// the newest saved tick. An older one belongs to an earlier session: this stop then left no row
+// (the terminal was closed, or the program crashed), so the reason is unknown. null = unknown.
+function stopReason(status, entries) {
+    let newest = null;
+    for (const entry of entries) {
+        if (!(entry.kind in STOP_REASONS)) continue;
+        if (newest === null || entry.created_at >= newest.created_at) newest = entry;   // same format: text order = time order
+    }
+    return newest !== null && newest.tick === status.latest_tick ? newest : null;
+}
+
+// entries: the Logs' entries at the state's tick, for the stop reason
+function drawStatus(state, entries) {
     const s = state.status;
+    const statusText = byId("status-text");
+    statusText.title = "";                          // the tooltip: only for a stop with a known reason
     if (s.status === "running") {
         setStatus("running", `running · last save ${ago(s.seconds_since_save)} ago`);
     } else if (s.status === "stopped") {
-        setStatus("stopped", `stopped · last save ${ago(s.seconds_since_save)} ago (tick ${s.latest_tick})`);
+        const stop = stopReason(s, entries);
+        const why = stop === null ? "" : ` (${STOP_REASONS[stop.kind]})`;
+        setStatus("stopped", `stopped${why} · last save ${ago(s.seconds_since_save)} ago (tick ${s.latest_tick})`);
+        if (stop !== null) statusText.title = stop.detail;    // the full message on mouse-over
     } else {
         setStatus("finished", `finished · tick ${s.latest_tick}`);
     }
@@ -775,14 +812,16 @@ async function refresh() {
     drawVillage(state);
     drawAgents(state);
     drawMap(state);
-    drawStatus(state);
+    drawStatus(state, lastLogEntries);              // the reason from the last round, until the new logs arrive
     fillAgentFilter(state);
 
     // the lists at the SAME tick as the state, so every part of the page shows one moment
     const logs = await getJson(`/api/logs?tick=${state.tick}`);
     if (logs.ok) {
+        lastLogEntries = logs.body.entries;
         drawLogs(logs.body.entries);
         drawWarnings(state, logs.body.entries);
+        drawStatus(state, logs.body.entries);       // again, with this round's stop reason
     }
     if (isOpen("activity")) await loadActivity(state.tick);
     if (isOpen("cost")) await loadCost(state);

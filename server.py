@@ -318,6 +318,22 @@ def _tests() -> None:
         assert client.get("/api/logs?tick=7").status_code == 404
         assert client.get("/api/logs?tick=abc").status_code == 400
 
+        # /api/logs: run_log rows (main.py's warnings and stops), all five kinds at tick 2, written in
+        # a mixed order: the snapshot's notices come first, model_unavailable / interrupted after them
+        writer = db.connect(str(path))
+        for kind in ["model_unavailable", "interrupted", "cost_warning", "fallback_stop", "cost_stop"]:
+            db.add_run_log(writer, kind, f"{kind} detail")
+        writer.close()
+        r = client.get("/api/logs")
+        assert r.status_code == 200, r.json
+        assert [(e["kind"], e["tick"]) for e in r.json["entries"]] == [
+            ("hour", 0), ("fallback", 0), ("cost_warning", 2), ("fallback_stop", 2), ("cost_stop", 2),
+            ("model_unavailable", 2), ("interrupted", 2)]
+        stop = r.json["entries"][4]
+        assert list(stop) == ["kind", "tick", "sim_time", "detail", "created_at"]
+        assert stop["detail"] == "cost_stop detail" and stop["sim_time"] is not None
+        assert [e["kind"] for e in client.get("/api/logs?tick=1").json["entries"]] == ["hour", "fallback"]
+
         # /api/activity
         r = client.get("/api/activity")
         assert r.status_code == 200 and list(r.json) == ["tick", "agent", "entries"]
@@ -415,12 +431,15 @@ def _tests() -> None:
         db.start_run(writer, world, name="done", brain="rules")
         world.clock.ticks = settings.SIM_DAYS * SECONDS_PER_DAY // settings.TICK_SECONDS
         db.save_tick(writer, world, [], [])
+        writer.execute("DROP TABLE run_log")                   # like a file made before step 5.4
         writer.close()
         assert sorted(p.name for p in folder.glob("run2.db*")) == ["run2.db"]
         app.config["DB_PATH"] = str(done)
         r = client.get("/api/state")
         assert r.status_code == 200 and r.json["status"]["status"] == "finished"
         assert client.get("/api/state?tick=0").json["status"]["status"] == "finished"
+        r = client.get("/api/logs")                            # no run_log table, opened read-only: still works
+        assert r.status_code == 200 and {e["kind"] for e in r.json["entries"]} == {"hour"}, r.json
 
         # --- an empty file (made, nothing saved yet): 404 everywhere ---
         empty = folder / "run3.db"

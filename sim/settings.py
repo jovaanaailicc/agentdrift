@@ -121,11 +121,16 @@ LLM_PRICE_OUTPUT = 0.5
 LLM_PRICE_CACHE_READ = 0.01
 LLM_PRICE_CACHE_WRITE = 0.125
 
-# cost limits in $ for the whole run. main.py doesn't use them yet (step 5 will: warning, automatic
-# stop); for now only the page shows them (the Cost tab and the status line's warning)
+# cost limits in $ for the whole run (every session, read from llm_calls), checked by sim/limits.py.
+# At COST_WARNING_USD main.py prints and logs a warning once per run; at COST_STOP_USD it stops,
+# also before the first tick of a continued run. To go on, raise COST_STOP_USD and run main.py again.
+# COST_BUDGET_USD is only shown on the page (the Cost tab's projection).
 COST_WARNING_USD = 10
 COST_STOP_USD = 20
 COST_BUDGET_USD = 25
+
+# main.py stops when one agent's newest this-many decisions were all fallbacks (sim/limits.py)
+FALLBACK_STOP = 10
 
 LLM_ATTEMPTS = 10 # after API errors, how many more times does the model get asked 
 LLM_WAIT = 30 # 30s wait between attempts 

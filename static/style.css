@@ -399,7 +399,23 @@ body {
 .log-hour .text          { color: var(--accent); }
 .log-api_error .text     { color: var(--bad); }
 .log-invalid_answer .text,
-.log-fallback .text      { color: var(--warn); }
+.log-fallback .text,
+.log-cost_warning .text  { color: var(--warn); }
+.log-interrupted .text   { color: var(--muted); }   /* stopped by hand: nothing went wrong */
+
+/* main.py stopped by itself: a red line on a tinted row, with a bar on the left */
+.log-cost_stop,
+.log-fallback_stop,
+.log-model_unavailable {
+    background: color-mix(in srgb, var(--bad) 14%, transparent);   /* 14 % red, the rest see-through */
+    /*box-shadow: inset 3px 0 0 var(--bad);       /* inset: the shadow is drawn inside, as a left bar */
+}
+.log-cost_stop .text,
+.log-fallback_stop .text,
+.log-model_unavailable .text {
+    color: var(--bad);
+    font-weight: 700;
+}
 
 /* activity kinds: speech in quotes and italic, notes and summaries marked */
 .act-speech .said        { font-style: italic; }

@@ -26,6 +26,11 @@
 //     hoursText(0.125)           -> "0.12"     round(0.125, 2) == 0.12
 //     pyThousands(1015699)       -> "1,015,699"
 // The cell functions are top-level too, e.g. sleepCell({status: "no_sleep"}) -> "no sleep".
+//
+// Pictures (time use bars, hourly strips, the shaded speech grid) are table cells drawn as elements;
+// their text stays the terminal's. The hourly strips keep the terminal's row in data-letters:
+//     [...document.querySelectorAll(".strip")].map((s) => s.dataset.letters)
+// Their colours are CSS variables at the top of metrics.css.
 
 "use strict";
 
@@ -514,14 +519,36 @@ function legendLines(rows) {
     return lines;
 }
 
-// A table. columns: [{name, tip, className}], the first one over the names.
-// rows: [{name, cells (texts), noData, family, color, tip}]. A noData row has one "no data" cell
-// over all the value columns. Returns {table, legends}.
+// A cell is either its text, or an object for a cell that is drawn: {text, node, className, style, title}.
+// text: the terminal's text (what the legends are worked out from, and shown if there is no node);
+// node: an element drawn instead of the text (a bar, a strip); style: {property: value} set on the cell.
+function cellText(cell) {
+    return typeof cell === "string" ? cell : cell.text;
+}
+
+function makeCell(cell, columnClass) {
+    const text = cellText(cell);
+    const className = columnClass + (text.startsWith(NO_DATA) ? " no-data" : "");
+    if (typeof cell === "string") return html("td", className.trim(), cell);
+    const td = html("td", `${className} ${cell.className ?? ""}`.trim());
+    if (cell.node) td.appendChild(cell.node);
+    else td.textContent = text;
+    if (cell.title) td.title = cell.title;
+    // Object.assign copies every key of cell.style onto the element's style ({background: "..."})
+    if (cell.style) Object.assign(td.style, cell.style);
+    return td;
+}
+
+// A table. columns: [{name, tip, className}], the first one over the names; a name may also be an
+// element (the hours over the strips). rows: [{name, cells, noData, family, color, tip}]; cells as
+// above. A noData row has one "no data" cell over all the value columns. Returns {table, legends}.
 function makeTable(columns, rows) {
     const table = html("table", "metric-table");
     const head = html("tr");
     for (const column of columns) {
-        const th = html("th", column.className ?? "", column.name);
+        const th = html("th", column.className ?? "");
+        if (typeof column.name === "string") th.textContent = column.name;
+        else th.appendChild(column.name);
         if (column.tip) th.title = column.tip;
         head.appendChild(th);
     }
@@ -541,25 +568,25 @@ function makeTable(columns, rows) {
             texts.push([row.name, NO_DATA]);
         } else {
             for (let c = 0; c < row.cells.length; c++) {
-                const cell = row.cells[c];
-                const className = (columns[c + 1].className ?? "") + (cell.startsWith(NO_DATA) ? " no-data" : "");
-                tr.appendChild(html("td", className.trim(), cell));
+                tr.appendChild(makeCell(row.cells[c], columns[c + 1].className ?? ""));
             }
-            texts.push([row.name, ...row.cells]);
+            texts.push([row.name, ...row.cells.map(cellText)]);
         }
         body.appendChild(tr);
     }
     return {table: table, legends: legendLines(texts)};
 }
 
-// A framed card: its title (with the explanation on mouse-over), what's in it, and legend lines.
+// A framed card: its title (with the explanation on mouse-over), what's in it (one element, a list
+// of them, or null), and legend lines (texts, or elements such as the speech grid's scale).
 function card(title, tip, content, legends = []) {
     const box = html("div", "box card");
     const heading = html("h3", "card-title", title);
     if (tip) heading.title = tip;
     box.appendChild(heading);
-    if (content !== null) box.appendChild(content);
-    for (const line of legends) box.appendChild(html("p", "legend", line));
+    if (Array.isArray(content)) box.append(...content);    // append(...list): add every element of it
+    else if (content !== null) box.appendChild(content);
+    for (const line of legends) box.appendChild(typeof line === "string" ? html("p", "legend", line) : line);
     return box;
 }
 
@@ -613,9 +640,32 @@ function renderTimeProfile(data, i) {
         name: name,
         tip: name === "idle" ? t.idle_column : `${name}: ${data.legend.categories[name].join(", ")}`,
     }))];
-    return guarded(data, "time_profile", "time profile", t.time_profile, (result) =>
-        tableCard("time profile", t.time_profile, columns,
-                  agentRows(data, result, i, (d) => timeProfileCells(d, names))));
+    return guarded(data, "time_profile", "time profile", t.time_profile, (result) => {
+        // on top the bars, under them the exact numbers: the terminal's table, unchanged
+        const bars = makeTable([{name: ""}, {name: "time use (share of awake steps)"}],
+                               agentRows(data, result, i, (d) => [timeBar(d, names)]));
+        const numbers = makeTable(columns, agentRows(data, result, i, (d) => timeProfileCells(d, names)));
+        return card("time profile", t.time_profile, [bars.table, numbers.table], numbers.legends);
+    });
+}
+
+// One bar for one agent and day: a segment per category with steps, as wide as its share.
+// No awake steps at all: "-" (nothing to count). The cell's text is the terminal's cells joined.
+function timeBar(d, names) {
+    const text = timeProfileCells(d, names).join(" ");
+    if (d.awake_steps === 0) return {text: NOTHING};
+    const bar = html("div", "bar");
+    for (const name of names) {
+        const steps = d.steps[name];
+        if (!steps) continue;                       // 0 steps: no segment
+        const segment = html("div", `seg act-${name}`);
+        // flex: grow by the steps, start from width 0: the segments share the bar by their steps
+        segment.style.flex = `${steps} 1 0`;
+        segment.title = `${name} ${percent(d.shares[name])}, ` +
+                        `${pyThousands(steps)} of ${pyThousands(d.awake_steps)} awake steps`;
+        bar.appendChild(segment);
+    }
+    return {text: text, node: bar};
 }
 
 function renderSpeech(data, i) {
@@ -640,10 +690,49 @@ function renderHourly(data, i) {
     const tip = tips(data.limits).hourly;
     const start = data.limits.DAY_START_HOUR;
     const hours = Array.from({length: 24}, (_, k) => (start + k) % 24);   // [8, 9, ..., 23, 0, ..., 7]
-    const columns = [{name: ""}, {name: hourlyHeader(hours), className: "letters"}];
+    const columns = [{name: ""}, {name: hourLabels(hours), className: "strip-cell"}];
     return guarded(data, "hourly_activity", "hourly activity", tip, (result) =>
         tableCard("hourly activity", tip, columns,
-                  agentRows(data, result, i, (entry) => [hourlyText(entry, hours)]), [LETTERS_LEGEND]));
+                  agentRows(data, result, i, (entry) => [{text: hourlyText(entry, hours),
+                                                           node: hourStrip(entry, hours, data)}]),
+                  [LETTERS_LEGEND]));
+}
+
+// The hours over the strips: "08" ... "07", one per box
+function hourLabels(hours) {
+    const labels = html("div", "hours");
+    for (const hour of hours) labels.appendChild(html("span", "", two(hour)));
+    return labels;
+}
+
+// One agent's day: 24 boxes, each coloured by its main activity, with the terminal's letter inside.
+// data-letters keeps the terminal's whole row (hourlyText), to compare with python -m metrics.
+function hourStrip(entry, hours, data) {
+    const byHour = {};
+    for (const h of entry.hours) byHour[h.hour] = h;
+    const strip = html("div", "strip");
+    strip.dataset.letters = hourlyText(entry, hours);       // dataset.letters = the data-letters attribute
+    for (const hour of hours) strip.appendChild(hourBox(byHour[hour], hour, data.legend.activities));
+    return strip;
+}
+
+// One hour's box: its class says the colour, its text is hourLetter() (" " without a saved step)
+function hourBox(h, hour, activities) {
+    const kind = h === undefined ? "none" : h.main === null ? "dead" : h.main;
+    const box = html("div", `hour act-${kind}`, hourLetter(h));
+    box.title = hourTip(h, hour, activities);
+    return box;
+}
+
+// "14:00-15:00: working" / the non-zero steps / covered or not
+function hourTip(h, hour, activities) {
+    const range = `${two(hour)}:00-${two((hour + 1) % 24)}:00`;
+    if (h === undefined) return `${range}: no saved step`;
+    const main = h.main === null ? "dead (all its saved steps)" : h.main;
+    const steps = activities.filter((name) => h.steps[name]).map((name) => `${name} ${h.steps[name]}`);
+    if (h.dead_steps > 0) steps.push(`dead ${h.dead_steps}`);
+    const covered = h.covered ? "covered" : "not fully covered (the run's start, a death, or the newest hour)";
+    return `${range}: ${main}\n${steps.join(", ")} steps\n${covered}`;      // \n: a new line in the tip
 }
 
 function renderAwake(data, i) {
@@ -693,25 +782,70 @@ function renderMistakes(data, i) {
 
 // --- 4. relationships ---
 
-// person_tables for one day: every agent as a column; `said`: the extra "lines said" column
-function personCard(data, i, key, title, tip, values, said) {
+// person_tables for one day: every agent as a column; `said`: the extra "lines said" column;
+// `shade`: the speech grid (each listener's box darker or lighter with its number, see heatCell)
+function personCard(data, i, key, title, tip, values, said, shade = false) {
     return guarded(data, key, title, tip, (result) => {
         const names = Object.keys(result.agents);
-        const columns = [{name: ""}, ...names.map((name) => ({name: name}))];
+        const columns = [{name: ""}, ...names.map((name) => ({name: name, className: shade ? "heat-column" : ""}))];
         if (said) columns.push({name: "lines said"});
+        const max = shade ? speechScaleMax(result, values) : 0;
         const rows = data.agents.filter((name) => name in result.agents).map((name) => {
             const entry = result.agents[name][i];
             if (entry.no_data) return {name: name, color: true, noData: true, cells: []};
-            const cells = personCells(entry, name, names, values);
+            let cells = personCells(entry, name, names, values);
+            if (shade) {
+                cells = cells.map((text, k) => heatCell(text, entry[values][names[k]], max, name, names[k], entry.lines));
+            }
             if (said) cells.push(saidCell(entry));
             return {name: name, color: true, cells: cells};
         });
-        return tableCard(title, tip, columns, rows);
+        const extra = shade ? [heatLegend(max)] : [];
+        return tableCard(title, tip, columns, rows, extra);
     });
 }
 
 function renderSpeechMatrix(data, i) {
-    return personCard(data, i, "speech_matrix", "speech matrix", tips(data.limits).speech_matrix, "heard_by", true);
+    return personCard(data, i, "speech_matrix", "speech matrix", tips(data.limits).speech_matrix, "heard_by",
+                      true, true);
+}
+
+// The top of the speech grid's scale: the largest number over ALL days and pairs in the answer, so
+// the same number has the same shade on every day. 0 if nobody heard anything.
+function speechScaleMax(result, values) {
+    let max = 0;
+    for (const perDay of Object.values(result.agents)) {        // Object.values: like dict.values()
+        for (const entry of perDay) {
+            if (entry.no_data) continue;
+            for (const n of Object.values(entry[values])) {
+                if (n !== null && n > max) max = n;
+            }
+        }
+    }
+    return max;
+}
+
+// One box of the speech grid: the table's text, a background between --heat-low (0) and --heat-high
+// (max), linear. color-mix(in oklab, A p%, B) = the colour p% of the way from B to A, mixed by the
+// browser. Dark text from 47% on, where the light one gets too weak.
+function heatCell(text, value, max, speaker, listener, lines) {
+    if (text === "" || value === null) return text;              // the own box, "no data": as before
+    const part = max === 0 ? 0 : Math.round(100 * value / max);
+    return {
+        text: text,
+        className: "heat" + (part >= 47 ? " heat-dark" : ""),
+        style: {background: `color-mix(in oklab, var(--heat-high) ${part}%, var(--heat-low))`},
+        title: `${speaker} -> ${listener}: ${value} line${value === 1 ? "" : "s"} heard (of ${speaker}'s ${lines})`,
+    };
+}
+
+// The legend line of the speech grid's scale, with a small strip from --heat-low to --heat-high
+function heatLegend(max) {
+    const line = html("p", "legend heat-legend");
+    line.appendChild(html("span", "heat-ramp"));
+    line.appendChild(document.createTextNode(
+        `darker = fewer lines; scale 0-${max} lines heard, the same on every day.`));
+    return line;
 }
 
 function renderConversations(data, i) {
@@ -801,8 +935,24 @@ function redraw() {
     const i = chosenIndex(data);
     drawDayBar(data, i);
     drawDayNotes(data, i);
+    drawActivityLegend(data);
     drawSections(data, i);
     drawCalc();
+}
+
+// The one legend of the activity colours (time use bars and hourly strips), in the sticky top:
+// a small box in each colour with its letter, then its name; then dead and no saved step.
+function drawActivityLegend(data) {
+    const legend = byId("activity-legend");
+    legend.replaceChildren();
+    const entries = data.legend.activities.map((name) => [name, LETTERS[name] ?? "?", name]);
+    entries.push(["dead", DEAD_LETTER, "dead the whole hour"], ["none", " ", "no saved step"]);
+    for (const [kind, letter, label] of entries) {
+        const item = html("span", "legend-item");
+        item.appendChild(html("span", `swatch act-${kind}`, letter));
+        item.appendChild(html("span", "", label));
+        legend.appendChild(item);
+    }
 }
 
 function drawTitle(data) {

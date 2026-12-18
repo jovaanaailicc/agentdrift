@@ -3,6 +3,8 @@
 <head>
     <meta charset="utf-8">
     <title>agentdrift · metrics</title>
+    <!-- no tab icon: an empty one, so the browser doesn't ask for /favicon.ico (a 404 in the log) -->
+    <link rel="icon" href="data:,">
     <!-- The theme (colours, fonts, .box, #header) comes from the live page's style.css;
          metrics.css only adds what this page needs. This page never uses #page (the live
          page's 100vh grid): here the whole page scrolls. -->
@@ -29,6 +31,8 @@
         <div id="day-range"></div>
         <div id="deaths"></div>
     </div>
+    <!-- the activity colours of the time use bars and the hourly strips; metrics.js fills it -->
+    <div id="activity-legend"></div>
 </div>
 
 <!-- ===== the sections: metrics.js fills this (or puts a message here while there is nothing) ===== -->

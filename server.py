@@ -405,6 +405,7 @@ def _tests() -> None:
         # /metrics: the measurements page, its script, the link back; its own files exist
         r = client.get("/metrics")
         assert r.status_code == 200 and b"/static/metrics.js" in r.data and b'href="/"' in r.data
+        assert b'rel="icon"' in r.data                # an empty tab icon: no /favicon.ico 404
         r.close()
         for name in ["metrics.css", "metrics.js"]:
             r = client.get(f"/static/{name}")

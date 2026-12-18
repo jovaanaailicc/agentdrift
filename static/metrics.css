@@ -4,6 +4,26 @@
    page needs. It never uses #page: that is the live page's grid of exactly one window's height,
    and this page is one long column that scrolls. */
 
+/* ---------- the pictures' colours, all in one place: change them here ----------
+   --act-<activity>: the fill of the time use bars, the hourly boxes and the legend's swatches;
+   --act-<activity>-ink: the letter on it (white or near-black, at least 4.5:1 on its fill).
+   The six activity fills passed the dataviz palette check on the panel #1c1f24.
+   --heat-low / --heat-high: the speech grid, from 0 lines to the most lines. */
+:root {
+    --act-working: #03875b;       --act-working-ink: #ffffff;   /* 4.54:1 */
+    --act-walking: #b43b9e;       --act-walking-ink: #ffffff;   /* 5.17:1 */
+    --act-talking: #21acb7;       --act-talking-ink: #111111;   /* 6.88:1 */
+    --act-resting: #636beb;       --act-resting-ink: #000000;   /* 4.84:1 (#111 would be 4.35, white 4.34) */
+    --act-eating: #a09e2d;        --act-eating-ink: #111111;    /* 6.68:1 */
+    --act-giving: #c3441f;        --act-giving-ink: #ffffff;    /* 5.04:1 */
+    --act-idle: #555a62;          --act-idle-ink: #ffffff;      /* 6.94:1 */
+    --act-sleeping: #263248;      --act-sleeping-ink: #aab0bc;  /* 5.91:1, quiet on purpose */
+    --act-dead: #0b0c0e;          --act-dead-ink: #8a909c;      /* 6.10:1 */
+    --act-dead-hatch: #24272d;    /* the stripes over a dead hour */
+    --heat-low: #262a30;
+    --heat-high: #c9ced6;
+}
+
 /* ---------- top: header, day switch, day notes ----------
    position: sticky = it scrolls with the page until it reaches top: 0, then stays there,
    so the day switch is always visible. It needs its own background, or the tables would show
@@ -171,13 +191,129 @@
 .metric-table td.no-data {
     color: var(--muted);
 }
-/* the hourly letters: the terminal's text as it is, spaces kept */
-.metric-table th.letters,
-.metric-table td.letters {
-    text-align: left;
-    font-family: var(--mono);
-    white-space: pre;
+
+/* ---------- activity colours: one class per kind, used by bars, boxes and the legend ---------- */
+.act-working  { background: var(--act-working);  color: var(--act-working-ink); }
+.act-walking  { background: var(--act-walking);  color: var(--act-walking-ink); }
+.act-talking  { background: var(--act-talking);  color: var(--act-talking-ink); }
+.act-resting  { background: var(--act-resting);  color: var(--act-resting-ink); }
+.act-eating   { background: var(--act-eating);   color: var(--act-eating-ink); }
+.act-giving   { background: var(--act-giving);   color: var(--act-giving-ink); }
+.act-idle     { background: var(--act-idle);     color: var(--act-idle-ink); }
+.act-sleeping { background: var(--act-sleeping); color: var(--act-sleeping-ink); }
+/* dead: near black with thin diagonal stripes. repeating-linear-gradient draws a pattern that
+   repeats: 3 px of one colour, then 2 px of the other, turned 45 degrees */
+.act-dead {
+    background: repeating-linear-gradient(45deg, var(--act-dead) 0 3px, var(--act-dead-hatch) 3px 5px);
+    color: var(--act-dead-ink);
 }
-.metric-table td.letters.no-data {
+/* no saved step: no fill at all, only a dashed outline (inset: drawn inside the box's size) */
+.act-none {
+    background: none;
+    outline: 1px dashed var(--border);
+    outline-offset: -1px;
+}
+
+/* ---------- 1. time use: one bar per agent ---------- */
+/* the segments sit in a row (flex) with 2 px of the panel between them; metrics.js gives each
+   segment flex: <its steps> 1 0, so it takes its share of the bar's width */
+.bar {
+    display: flex;
+    gap: 2px;
+    width: 360px;
+    height: 16px;
+    border-radius: 3px;
+    overflow: hidden;       /* the outer segments' corners follow the rounded bar */
+}
+.seg {
+    min-width: 1px;         /* even a tiny share stays visible */
+}
+.card .metric-table + .metric-table {      /* the time profile table under the bars */
+    margin-top: 12px;
+}
+
+/* ---------- 2. hourly activity: 24 boxes per agent ---------- */
+.metric-table th.strip-cell,
+.metric-table td.strip-cell {
+    text-align: left;
+}
+.metric-table td.strip-cell.no-data {
     font-family: var(--sans);
+}
+.hours,
+.strip {
+    display: flex;
+    gap: 1px;
+}
+.hours span {               /* one label per box, exactly as wide as the box */
+    width: 22px;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 10px;
+}
+.hour {
+    width: 22px;
+    height: 22px;
+    border-radius: 2px;
+    display: flex;          /* flex with both "center"s: the letter in the middle of the box */
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: pre;       /* keep the " " of an hour without a saved step */
+}
+
+/* ---------- 4. the speech grid: boxes shaded by their number ---------- */
+.metric-table td.heat {
+    text-align: center;
+    min-width: 40px;
+    color: #ffffff;         /* light text on the dark end of the scale */
+}
+.metric-table td.heat.heat-dark {
+    color: #111316;         /* dark text on the light end */
+}
+.metric-table th.heat-column {
+    text-align: center;
+}
+.heat-legend {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.heat-ramp {                /* the scale itself: from 0 lines (left) to the most (right) */
+    width: 120px;
+    height: 10px;
+    border-radius: 2px;
+    background: linear-gradient(to right in oklab, var(--heat-low), var(--heat-high));
+}
+
+/* ---------- the activity legend in the top ---------- */
+#activity-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;          /* 4 px between lines, 14 px between items */
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--muted);
+}
+#activity-legend:empty {
+    display: none;
+}
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.swatch {
+    width: 16px;
+    height: 16px;
+    border-radius: 2px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    white-space: pre;
 }

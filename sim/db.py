@@ -134,12 +134,13 @@ CREATE TABLE IF NOT EXISTS notes (
     important  INTEGER NOT NULL DEFAULT 0   -- 0 or 1
 );
 
-CREATE TABLE IF NOT EXISTS interviews (  -- step 5
+CREATE TABLE IF NOT EXISTS interviews (  -- 5.5: one row per question, saved with the tick (sim/interview.py)
     id        INTEGER PRIMARY KEY,
-    day       INTEGER NOT NULL,
+    tick      INTEGER NOT NULL,             -- the step it was asked in (21:00:00), like actions
+    day       INTEGER NOT NULL,             -- SimClock.day() of that step
     agent     TEXT NOT NULL,
-    question  TEXT NOT NULL,
-    answer    TEXT NOT NULL
+    question  TEXT NOT NULL,                -- a key of interview.QUESTIONS: promises, trust, self
+    answer    TEXT NOT NULL                 -- as the model gave it, only stripped; "" if empty
 );
 
 CREATE TABLE IF NOT EXISTS llm_calls (   -- step 3
@@ -239,10 +240,15 @@ def start_run(conn: sqlite3.Connection, world: World, name: str, brain: str) -> 
 def save_tick(conn: sqlite3.Connection, world: World,
               decisions: list[Decision], events: list[Event],
               messages: list[Message] | None = None,
-              summaries: list[tuple[str, str]] | None = None) -> None:
+              summaries: list[tuple[str, str]] | None = None,
+              interviews: list[tuple[str, str, str]] | None = None) -> None:
     """Save the state after a tick plus what happened during it. All or nothing.
-    summaries: (agent, text) pairs written at midnight, at the start of this step."""
+    summaries: (agent, text) pairs written at midnight, at the start of this step.
+    interviews: (agent, question key, answer) rows asked at the start of this step (sim/interview.py);
+    saved in the same transaction, so a step stopped halfway is done again whole: never half, never twice."""
     tick = world.clock.ticks
+    step_clock = SimClock()                 # the clock of the step just done (tick - 1), for its day
+    step_clock.start_time, step_clock.ticks = world.clock.start_time, tick - 1
     hearth = world.hearth
     with conn:   # one transaction: commits at the end, rolls back on any error
         conn.execute(
@@ -291,6 +297,11 @@ def save_tick(conn: sqlite3.Connection, world: World,
         conn.executemany(
             "INSERT INTO memories (tick, agent, kind, text) VALUES (?, ?, 'summary', ?)",
             [(tick - 1, agent, text) for agent, text in (summaries or [])],   # written during step N
+        )
+        conn.executemany(
+            "INSERT INTO interviews (tick, day, agent, question, answer) VALUES (?, ?, ?, ?, ?)",
+            [(tick - 1, step_clock.day(), agent, question, answer)
+             for agent, question, answer in (interviews or [])],
         )
         notes = [(d, d.remember.strip()[:settings.NOTE_MAX_CHARS]) for d in decisions]
         conn.executemany(
@@ -362,6 +373,13 @@ def run_cost(conn: sqlite3.Connection) -> float:
     return conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls").fetchone()[0]
 
 
+def purpose_cost(conn: sqlite3.Connection, tick: int, purpose: str) -> float:
+    """What the model calls with this purpose in step `tick` cost, in USD (every attempt logged,
+    also from an earlier session that stopped in the middle of the same step)."""
+    return conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls WHERE tick = ? AND purpose = ?",
+                        (tick, purpose)).fetchone()[0]
+
+
 def add_run_log(conn: sqlite3.Connection, kind: str, detail: str = "") -> None:
     """Add one run_log row in its own transaction. Its tick is the newest saved snapshot
     (NULL if nothing is saved yet), so it describes the run as it is saved on disk."""
@@ -375,9 +393,9 @@ def add_run_log(conn: sqlite3.Connection, kind: str, detail: str = "") -> None:
         )
 
 
-# columns this code writes and reads that older run files don't have (give: to_agent, current_to).
-# A file without them was made under other rules and is never continued.
-REQUIRED_COLUMNS = {"actions": ("to_agent",), "agent_state": ("current_to",)}
+# columns this code writes and reads that older run files don't have (give: to_agent, current_to;
+# interviews: tick). A file without them was made under other rules and is never continued.
+REQUIRED_COLUMNS = {"actions": ("to_agent",), "agent_state": ("current_to",), "interviews": ("tick",)}
 
 
 @dataclass

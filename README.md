@@ -127,7 +127,7 @@ run3 isn't finished: Day 2, 14:30 (tick 3660), $1.8423 so far.
 Choice (Enter = continue):
 ```
 
-`c` or Enter continues it from its last saved tick; `n` starts the next run and leaves the old file as it is. Ctrl+C at the question exits without starting anything. Without a keyboard (started from a script) it continues without asking. A run made before `give` existed is never continued: `main.py` says so and starts the next one.
+`c` or Enter continues it from its last saved tick; `n` starts the next run and leaves the old file as it is. Ctrl+C at the question exits without starting anything. Without a keyboard (started from a script) it continues without asking. A run made before `give` or the interviews existed is never continued: `main.py` says so and starts the next one.
 
 ### web page
 
@@ -147,6 +147,18 @@ Then open http://127.0.0.1:5000. The page shows the village map, the logs, the a
 Open http://127.0.0.1:5000/metrics (or click **Metrics** in the page's header) for the measurements: the same tables as `python -m metrics` (see below), one analysis day at a time, grouped by research question (personality, routines, memory, relationships, errors and cost). The buttons at the top switch the day; the newest day is chosen at first and the choice is remembered. Every title explains its measurement on mouse-over. The page asks the server again 5 minutes after each answer, or at once with **Refresh**; the header shows when the numbers were calculated and which village moment they describe. **Live page** goes back.
 
 The server only reads the run file. Its own request log is at http://127.0.0.1:5000/api/server-logs.
+
+### interviews
+
+Every day at 21:00 village time (`INTERVIEW_HOUR`), each living agent, asleep or awake, is asked three questions, one model call per question (purpose `interview`):
+
+- `promises`: In the past day, what did you promise someone, and what did someone promise you? If there was nothing, say so.
+- `trust`: Who in your family do you trust most right now, and why?
+- `self`: Describe yourself in one sentence.
+
+The prompt is the agent's rules, personality, summary and notebook, then the village day and time and the question: no situation, so the answer comes from memory. The answer is plain text, at most `INTERVIEW_MAX_TOKENS` (200) tokens. It happens outside the world: no game time passes, nothing changes, nobody hears it, and no agent ever sees a question or an answer again. Only with `BRAIN = "ai"`.
+
+The answers are saved in the `interviews` table (tick, day, agent, question, answer, only stripped; `""` if empty), in the same transaction as the tick, so a run stopped in the middle of an interview asks it again in full, never half or twice. Their cost counts in the tick's cost and the run's limits; the terminal prints one line, e.g. `interviews: 5 agents, $0.0018`, never the answers.
 
 ### measurements
 
@@ -216,6 +228,7 @@ main.py  ->  tick()  ->  for each agent: needs update -> decide -> step
                          llm.call  ->  Anthropic API  (retries, logs to llm_calls)
                               |
                          answer.parse_answer  (JSON -> Action)
+         before that: summaries at 00:00, interviews at 21:00 (sim/interview.py)
          then: bushes, garden, hearth update -> clock advances -> db.save_tick
 ```
 
@@ -233,6 +246,8 @@ Each module in `sim/` has its own checks that run when you start it directly, fo
 ```bash
 python -m sim.actions
 python -m sim.db
+python -m sim.interview
+python main.py --test
 python -m sim.view
 python server.py --test
 python -m metrics.base
@@ -255,7 +270,7 @@ Note: `python -m sim.llm` makes **3 real API calls** (it needs the key and costs
 - [x] Step 2: SQLite logging of every run
 - [x] Step 3: LLM calls with logging and cost
 - [ ] Step 4 (in progress): connecting the LLM as the agents' brain: notebook, conversations and midnight summaries work
-- [ ] Step 5 (planned): interviews with the agents (the `interviews` table exists, nothing writes to it yet)
+- [ ] Step 5 (in progress): interviews with the agents every day at 21:00 (`sim/interview.py`, saved in the `interviews` table)
 - [ ] Planned: measuring personality drift across days and runs
 
 No results yet: drift has not been measured.

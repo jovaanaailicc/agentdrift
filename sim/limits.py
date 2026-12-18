@@ -109,7 +109,7 @@ if __name__ == "__main__":
     # --- the stop: just below, exactly at, above; every time it is asked ---
     spend(conn, 9.25)
     assert cost_stop(conn) is None                       # 19.75: just below
-    spend(conn, 0.25, tick=None)                         # tick NULL (an interview) counts for the run too
+    spend(conn, 0.25, tick=None)                         # tick NULL (a call without a step) counts for the run too
     stop = cost_stop(conn)                               # 20.00: exactly at
     assert stop is not None and stop.kind == "cost_stop" and "$20.0000" in stop.text
     assert "raise COST_STOP_USD in sim/settings.py" in stop.text and "python main.py" in stop.text

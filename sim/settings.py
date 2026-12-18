@@ -106,6 +106,10 @@ NOTES_IMPORTANT = 10                # ...plus up to this many older important on
 SUMMARY_MAX_WORDS = 200             # at midnight each agent rewrites "what I know from before today"...
 SUMMARY_MAX_TOKENS = 400            # ...and the answer may be this long (plain text, not JSON)
 
+# --- INTERVIEWS (sim/interview.py) ---
+INTERVIEW_HOUR = 21                 # every day at 21:00:00 village time, outside the world
+INTERVIEW_MAX_TOKENS = 200          # per answer; a longer answer is cut and saved as it is
+
 # --- DISPLAY ---
 SHOW_EVERY_SECONDS = 60 * 60   # fast mode: redraw once per sim hour
 SHOW_PAUSE = 0.5            # fast mode: seconds to wait after each redraw, so you can watch

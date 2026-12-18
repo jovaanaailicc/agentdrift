@@ -8,7 +8,8 @@
    --act-<activity>: the fill of the time use bars, the hourly boxes and the legend's swatches;
    --act-<activity>-ink: the letter on it (white or near-black, at least 4.5:1 on its fill).
    The six activity fills passed the dataviz palette check on the panel #1c1f24.
-   --heat-low / --heat-high: the speech grid, from 0 lines to the most lines. */
+   --heat-low / --heat-high: the speech grid, from 0 lines to the most lines. Keep them as #rrggbb:
+   metrics.js reads them to choose each box's text colour (black or white). */
 :root {
     --act-working: #03875b;       --act-working-ink: #ffffff;   /* 4.54:1 */
     --act-walking: #b43b9e;       --act-walking-ink: #ffffff;   /* 5.17:1 */
@@ -265,13 +266,16 @@
 }
 
 /* ---------- 4. the speech grid: boxes shaded by their number ---------- */
+/* the text: pure white or pure black, whichever has more contrast with the box (metrics.js, heatIsLight
+   adds heat-dark on light boxes). With pure white and black the better one is never below 4.58:1,
+   whatever the shade; near-black and near-white fall to about 4.1:1 on the middle greys. */
 .metric-table td.heat {
     text-align: center;
     min-width: 40px;
-    color: #ffffff;         /* light text on the dark end of the scale */
+    color: #ffffff;         /* on the darker boxes */
 }
 .metric-table td.heat.heat-dark {
-    color: #111316;         /* dark text on the light end */
+    color: #000000;         /* on the lighter boxes */
 }
 .metric-table th.heat-column {
     text-align: center;
@@ -375,6 +379,11 @@
     font-size: 12.5px;
     color: var(--muted);
     overflow-wrap: anywhere;    /* a long reason breaks instead of widening the card */
+    /* contain: inline-size = the list's own text doesn't count when the table works out how wide it
+       must be (as if the list were empty), so opening or closing a row never changes the card's
+       width; the list then fills the width the table already has, wraps in it, and only adds height.
+       (On the td itself it would do nothing: containment doesn't apply to table cells.) */
+    contain: inline-size;
 }
 .detail-list li {
     padding: 1px 0;

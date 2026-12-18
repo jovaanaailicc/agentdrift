@@ -1050,16 +1050,59 @@ function speechScaleMax(result, values) {
 
 // One box of the speech grid: the table's text, a background between --heat-low (0) and --heat-high
 // (max), linear. color-mix(in oklab, A p%, B) = the colour p% of the way from B to A, mixed by the
-// browser. Dark text from 47% on, where the light one gets too weak.
+// browser. The text is black on the boxes where black has more contrast than white (heatIsLight).
 function heatCell(text, value, max, speaker, listener, lines) {
     if (text === "" || value === null) return text;              // the own box, "no data": as before
     const part = max === 0 ? 0 : Math.round(100 * value / max);
     return {
         text: text,
-        className: "heat" + (part >= 47 ? " heat-dark" : ""),
+        className: "heat" + (heatIsLight(part) ? " heat-dark" : ""),
         style: {background: `color-mix(in oklab, var(--heat-high) ${part}%, var(--heat-low))`},
         title: `${speaker} -> ${listener}: ${value} line${value === 1 ? "" : "s"} heard (of ${speaker}'s ${lines})`,
     };
+}
+
+// True if black text has more contrast than white on the box `part`% of the way from --heat-low to
+// --heat-high. Contrast (WCAG) = (lighter + 0.05) / (darker + 0.05) of the two luminances; white's
+// and black's are equal at luminance 0.1791 (sqrt(1.05 * 0.05) - 0.05), so above it black wins.
+// At that point both are 4.58:1, so the chosen one is never lower, whatever the colours.
+// The box is mixed here the way the browser mixes it (oklab), from the two colours in metrics.css,
+// read once. They must be written as #rrggbb.
+let heatEnds = null;        // [low, high] in oklab
+function heatIsLight(part) {
+    if (heatEnds === null) {
+        const css = getComputedStyle(document.documentElement);
+        heatEnds = ["--heat-low", "--heat-high"].map((name) => hexToOklab(css.getPropertyValue(name).trim()));
+    }
+    const t = part / 100;
+    const [low, high] = heatEnds;
+    const mixed = low.map((value, k) => value + (high[k] - value) * t);
+    const [r, g, b] = oklabToLinear(mixed).map((c) => Math.min(1, Math.max(0, c)));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.1791;        // relative luminance (WCAG)
+}
+
+// "#262a30" -> the colour in oklab [L, a, b] (Björn Ottosson's formulas, the ones CSS uses)
+function hexToOklab(hex) {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+        const c = parseInt(hex.slice(i, i + 2), 16) / 255;      // sRGB 0..1
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;   // -> linear light
+    });
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+}
+
+// oklab [L, a, b] -> linear-light [r, g, b] (what the luminance needs; no conversion back to sRGB)
+function oklabToLinear([L, a, b]) {
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+    return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+            -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
 }
 
 // The legend line of the speech grid's scale, with a small strip from --heat-low to --heat-high

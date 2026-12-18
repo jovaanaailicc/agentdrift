@@ -1,6 +1,6 @@
 // agentdrift page: follows a run live.
 // Every POLL_MS it asks the server for the newest state, then for the logs and for the open tab
-// (Activity, Cost or Notes) AT THE SAME TICK, and redraws everything. drawMap(state) and the other draw
+// (Activity, Cost, Errors or Notes) AT THE SAME TICK, and redraws everything. drawMap(state) and the other draw
 // functions only take data, so step 8's replay slider can call them with an older tick.
 
 "use strict";   // stricter JavaScript: a typo in a variable name is an error instead of a new global
@@ -61,6 +61,7 @@ const SVG_NS = "http://www.w3.org/2000/svg";   // the namespace: "these elements
 let lastState = null;       // the last good /api/state answer (kept on screen if the server goes away)
 let activityRequest = 0;    // numbers each activity request, so a late, older answer is ignored
 let costRequest = 0;        // the same for the Cost tab
+let errorsRequest = 0;      // ...for the Errors tab
 let notesRequest = 0;       // ...and for the Notes tab
 let notesMode = "sees";     // the Notes switch: "sees" (what the agent sees) or "all" (all notes)
 let warningUsd = null;      // the run's cost warning from /api/cost; null until the Cost tab was opened
@@ -637,6 +638,85 @@ function drawHours(hours, state) {
     byId("hours-last").textContent = hours.length > 1 ? label(hours[hours.length - 1]) : "";
 }
 
+// ================= Errors tab =================
+
+// The columns of both tables: the key in /api/errors' rows, the heading, and its explanation on
+// mouse-over (the definitions are in sim/view.py, errors).
+const ERROR_COLUMNS = [
+    {key: "invalid", name: "invalid answers",
+     tip: "Decisions whose first answer couldn't be read, so the agent was asked again " +
+          "(once per agent and step, as in the Logs). Share of the decisions the model made " +
+          "(AI and fallback). The Metrics page counts every rejected answer, the second ones too, " +
+          "so its number can be higher."},
+    {key: "fallbacks", name: "fallbacks",
+     tip: "Decisions the rule brain made because the answer couldn't be read twice. " +
+          "Share of all decisions."},
+    {key: "impossible", name: "impossible",
+     tip: "New choices the world refused. Share of all new choices; repeating the action in " +
+          "progress, or continue, isn't one. Fallback decisions don't count."},
+    {key: "cancelled", name: "cancelled",
+     tip: "Actions the agent stopped by choosing something else (a collapse doesn't count). " +
+          "Fallback decisions don't count."},
+];
+
+// Ask for the error counters at the state's tick (the SAME tick as everything else) and draw them.
+async function loadErrors(state) {
+    const request = ++errorsRequest;
+    const answer = await getJson(`/api/errors?tick=${state.tick}`);
+    if (request !== errorsRequest) return;          // a newer request was sent meanwhile
+    if (!answer.ok) {
+        byId("errors-message").textContent = `server: ${answer.body.error}`;
+        byId("errors-message").classList.remove("hidden");
+        return;
+    }
+    drawErrors(answer.body, state);
+}
+
+function drawErrors(errors, state) {
+    byId("errors-message").classList.add("hidden");
+    byId("errors-body").classList.remove("hidden");
+    const hour = errors.hour;
+    byId("errors-hour-title").textContent =
+        `Last village hour (${clockOf(hour.first_sim_time, true)}–${clockOf(state.sim_time, true)}, ` +
+        `${plural(hour.steps, "step")})`;
+    byId("errors-run-note").textContent =
+        `${plural(errors.run.steps, "step")} up to tick ${errors.tick}; the share in brackets, ` +
+        `- = nothing to divide by.`;
+    drawErrorTable(byId("errors-hour"), hour.rows, false);
+    drawErrorTable(byId("errors-run"), errors.run.rows, true);
+}
+
+// One table: the column headings (with their explanation), then one row per agent and the family.
+// The last hour shows counts ("dead" for an agent dead the whole hour); the whole run shows
+// "count (share)", the share as Python formatted it, and the cancelled count alone.
+function drawErrorTable(table, rows, wholeRun) {
+    const head = html("thead");
+    const headRow = head.appendChild(html("tr"));
+    headRow.appendChild(html("th", "", "agent"));
+    for (const column of ERROR_COLUMNS) {
+        const th = headRow.appendChild(html("th", "num", column.name));
+        th.title = column.tip;
+    }
+    const body = html("tbody");
+    for (const row of rows) {
+        const tr = body.appendChild(html("tr", row.family ? "total" : ""));
+        const name = html("span", row.family ? "muted" : "", row.agent);
+        if (!row.family) name.style.color = colorOf(row.agent);
+        tr.appendChild(html("td")).appendChild(name);
+        for (const column of ERROR_COLUMNS) {
+            const value = row[column.key];
+            if (!wholeRun && row.dead) {
+                tr.appendChild(html("td", "num muted", "dead"));
+            } else if (!wholeRun || column.key === "cancelled") {
+                tr.appendChild(html("td", "num", withCommas(value.count)));
+            } else {
+                tr.appendChild(html("td", "num", `${withCommas(value.count)} (${value.share_text})`));
+            }
+        }
+    }
+    table.replaceChildren(head, body);
+}
+
 // ================= Notes tab =================
 
 // "day 2 09:14" for a note or summary; "tick 57" if that tick has no snapshot (sim_time is null)
@@ -772,7 +852,7 @@ function drawStatus(state, entries) {
 // ================= tabs =================
 
 // tab name -> the id of its panel. The tab buttons are "tab-" + name.
-const PANELS = {activity: "activity", cost: "cost-panel", notes: "notes-panel"};
+const PANELS = {activity: "activity", cost: "cost-panel", errors: "errors-panel", notes: "notes-panel"};
 
 function showTab(name) {
     for (const tab of Object.keys(PANELS)) {        // Object.keys: like Python's dict.keys()
@@ -783,6 +863,7 @@ function showTab(name) {
     // fresh at once, not only at the next round
     if (name === "activity") loadActivity(lastState.tick);
     else if (name === "cost") loadCost(lastState);
+    else if (name === "errors") loadErrors(lastState);
     else loadNotes(lastState);
 }
 
@@ -827,6 +908,7 @@ async function refresh() {
     }
     if (isOpen("activity")) await loadActivity(state.tick);
     if (isOpen("cost")) await loadCost(state);
+    if (isOpen("errors")) await loadErrors(state);
     if (isOpen("notes")) await loadNotes(state);
 }
 
@@ -845,6 +927,7 @@ async function poll() {
 
 byId("tab-activity").addEventListener("click", () => showTab("activity"));
 byId("tab-cost").addEventListener("click", () => showTab("cost"));
+byId("tab-errors").addEventListener("click", () => showTab("errors"));
 byId("tab-notes").addEventListener("click", () => showTab("notes"));
 byId("notes-agent").addEventListener("change", () => {
     if (lastState !== null) loadNotes(lastState);

@@ -437,6 +437,113 @@ def costs(conn: sqlite3.Connection, tick: int) -> dict | None:
     }
 
 
+# --- the Errors tab ---
+
+# what _error_counts adds up per agent; the rows show them as count / of pairs (see _error_row)
+_ERROR_COUNTS = ("invalid", "model_decisions", "fallbacks", "decisions", "impossible", "choices", "cancelled")
+
+
+def _error_counts(conn: sqlite3.Connection, names: list[str], first: int, end: int) -> dict[str, dict]:
+    """The error counts of every agent in `names` over the finished steps first <= tick < end.
+    Three queries, all with SQL only (no prompt or response is read):
+    - invalid: steps where a decision's first answer was rejected and the agent was asked again, one per
+      agent and step (the first decide-retry row), as "invalid_answer" in logs(). model_decisions: the
+      decisions the model made, decided_by "ai" or "fallback".
+    - fallbacks / decisions: as metrics/errors.py fallbacks (every decision, ai, rules or fallback).
+    - impossible / choices and cancelled: as metrics/errors.py impossible_choices and abandoned_actions,
+      over the events whose step's decision was not a fallback (found by tick and agent, the same join
+      as errors._agent_events). The actions are narrowed to the window first, so a short window stays cheap.
+    An agent not in the agents table (never in a real run) is left out."""
+    counts = {name: dict.fromkeys(_ERROR_COUNTS, 0) for name in names}
+    queries = [
+        "SELECT agent, COUNT(DISTINCT tick) AS invalid FROM llm_calls "
+        "WHERE purpose = 'decide-retry' AND tick >= ? AND tick < ? GROUP BY agent",
+
+        "SELECT agent, COUNT(*) AS decisions, SUM(decided_by = 'fallback') AS fallbacks, "
+        "       SUM(decided_by IN ('ai', 'fallback')) AS model_decisions "
+        "FROM actions WHERE tick >= ? AND tick < ? GROUP BY agent",
+
+        "SELECT e.agent, SUM(e.kind IN ('started', 'impossible')) AS choices, "
+        "       SUM(e.kind = 'impossible') AS impossible, "
+        "       SUM(e.kind = 'cancelled' AND e.detail LIKE '%chose%') AS cancelled "
+        "FROM events e "
+        "JOIN (SELECT tick, agent FROM actions "
+        "      WHERE tick >= ?1 AND tick < ?2 AND decided_by != 'fallback') a "
+        "  ON a.tick = e.tick AND a.agent = e.agent "
+        "WHERE e.tick >= ?1 AND e.tick < ?2 AND e.kind IN ('started', 'impossible', 'cancelled') "
+        "GROUP BY e.agent",
+    ]
+    for query in queries:
+        for r in conn.execute(query, (first, end)):
+            if r["agent"] in counts:
+                for key in r.keys()[1:]:                    # every column after the agent
+                    counts[r["agent"]][key] += r[key] or 0  # SUM over no rows is NULL
+    return counts
+
+
+def _counted(count: int, of: int) -> dict:
+    """A count and what it is a share of. share None = nothing to divide by. share_text is formatted
+    here, by Python, so it rounds like the Metrics page (6.25% -> "6.2%"; JavaScript's toFixed gives 6.3)."""
+    share = count / of if of else None
+    return {"count": count, "of": of, "share": share,
+            "share_text": "-" if share is None else f"{share:.1%}"}
+
+
+def _error_row(agent: str, c: dict, family: bool = False) -> dict:
+    return {
+        "agent": agent,
+        "family": family,
+        "invalid": _counted(c["invalid"], c["model_decisions"]),
+        "fallbacks": _counted(c["fallbacks"], c["decisions"]),
+        "impossible": _counted(c["impossible"], c["choices"]),
+        "cancelled": {"count": c["cancelled"]},             # a count only
+    }
+
+
+def _error_rows(counts: dict[str, dict]) -> list[dict]:
+    """One row per agent, in the agents table's order, then the family: the sum of all of them."""
+    family = {key: sum(c[key] for c in counts.values()) for key in _ERROR_COUNTS}
+    return [_error_row(name, c) for name, c in counts.items()] + [_error_row("family", family, family=True)]
+
+
+def errors(conn: sqlite3.Connection, tick: int) -> dict | None:
+    """The live error counters of the Errors tab at snapshot `tick`: the last village hour and the whole
+    run. None if `tick` isn't saved. Only finished steps count: rows tagged < tick (the rows tagged
+    `tick` belong to the step after snapshot `tick`, see sim/db.py). The hour is the last
+    3600 / TICK_SECONDS steps, with the run's own TICK_SECONDS; early in a run, the steps there are.
+    In the hour, an agent already dead at its first snapshot gets "dead": true (the page shows "dead");
+    one who died during the hour shows its counts. The whole run always has the counts, so for the
+    fallbacks, impossible and cancelled columns they equal the sum of the days on the Metrics page."""
+    if conn.execute("SELECT 1 FROM world_state WHERE tick = ?", (tick,)).fetchone() is None:
+        return None
+    saved = _run_settings(conn)
+    per_hour = 3600 // saved.get("TICK_SECONDS", settings.TICK_SECONDS)
+    first = max(0, tick - per_hour)
+    names = [r["name"] for r in conn.execute("SELECT name FROM agents ORDER BY rowid")]
+
+    # who was dead at the window's first snapshot (none if that snapshot is missing)
+    dead = {r["agent"] for r in conn.execute(
+        "SELECT agent FROM agent_state WHERE tick = ? AND dead = 1", (first,))}
+    hour_rows = _error_rows(_error_counts(conn, names, first, tick))
+    for row in hour_rows:
+        row["dead"] = row["agent"] in dead and not row["family"]
+    first_time = conn.execute("SELECT sim_time FROM world_state WHERE tick = ?", (first,)).fetchone()
+
+    return {
+        "tick": tick,
+        "hour": {
+            "first_tick": first,
+            "first_sim_time": first_time["sim_time"] if first_time else None,
+            "steps": tick - first,                          # 0 at tick 0, fewer than an hour early on
+            "rows": hour_rows,
+        },
+        "run": {
+            "steps": tick,
+            "rows": _error_rows(_error_counts(conn, names, 0, tick)),
+        },
+    }
+
+
 # --- the Notes tab ---
 
 def memory(conn: sqlite3.Connection, tick: int, agent: str, limit: int = 500) -> dict | None:
@@ -1156,5 +1263,178 @@ if __name__ == "__main__":
         assert [e["kind"] for e in logs(old, 1)] == ["hour"]     # the logs read it too
         old.close()
     print("give tests passed")
+
+    # ===== errors: the Errors tab =====
+    from metrics.sample import agent as agent_of, make_run
+
+    assert settings.TICK_SECONDS == 30, "the tick numbers below assume 30 s ticks (120 steps an hour)"
+    NAMES = [name for name, _ in settings.FAMILY]
+
+    def row(result, part, name):
+        return next(r for r in result[part]["rows"] if r["agent"] == name)
+
+    def cells(result, part, name):
+        """(invalid, fallbacks, impossible, cancelled) as (count, of) pairs, cancelled as a count."""
+        r = row(result, part, name)
+        return ((r["invalid"]["count"], r["invalid"]["of"]), (r["fallbacks"]["count"], r["fallbacks"]["of"]),
+                (r["impossible"]["count"], r["impossible"]["of"]), r["cancelled"]["count"])
+
+    # what happens during each step (saved with snapshot step + 1). Leo dies at snapshot 60, inside the
+    # hour before tick 130 (steps 10..129); Mia at snapshot 5, before it.
+    def story(world, log):
+        s = log.step
+        if world.clock.ticks >= 5:
+            agent_of(world, "Mia").dead = True
+        if world.clock.ticks >= 60:
+            agent_of(world, "Leo").dead = True
+        if s == 0:
+            log.decide("Ben", "rest", by="fallback", reason="fallback: no JSON object found")
+            log.event("Ben", "started", "rest", "1800 s")                       # a fallback's: left out
+            log.event("Ben", "impossible", "eat", "no food")                    # left out too
+        if 1 <= s <= 15:
+            log.decide("Ben", "rest")                                           # Ben: 1 fallback of 16
+        if s == 2:
+            log.decide("Mia", "eat")
+            log.event("Mia", "impossible", "eat", "no food")
+        if s == 3:                                   # Vera's first answer rejected, the retry fails once
+            log.call("Vera", response="no JSON")
+            log.call("Vera", purpose="decide-retry", error="RateLimitError")
+            log.call("Vera", purpose="decide-retry")
+            log.decide("Vera", "rest")
+        if s == 9:                                   # the step before the hour window of tick 130
+            log.decide("Ana", "pick", "north_bush")
+            log.event("Ana", "impossible", "pick", "the bush is empty")
+        if s == 10:                                  # the window's first step
+            log.decide("Ana", "eat")
+            log.event("Ana", "cancelled", "pick", "180/600 s done, chose eat")
+            log.event("Ana", "started", "eat", "300 s")
+        if s == 11:
+            log.decide("Ana", "rest")
+            log.event("Ana", "cancelled", "eat", "collapsed")                   # the body, not a choice
+        if s == 20:
+            log.decide("Leo", "rest", by="fallback")                            # Leo, before he dies
+        if s == 130:                                 # tagged 130: the step AFTER snapshot 130
+            log.decide("Ana", "go", "forest")
+            log.event("Ana", "impossible", "go", "already there")
+
+    conn = db.connect(":memory:")
+    make_run(conn, start="2026-12-16 08:00:00", steps=181, fill=story)
+
+    # --- tick 0: no step done, everything 0, nothing to divide by ---
+    zero = errors(conn, 0)
+    assert zero["tick"] == 0 and zero["hour"]["steps"] == 0 and zero["run"]["steps"] == 0
+    assert zero["hour"]["first_tick"] == 0 and zero["hour"]["first_sim_time"] == "2026-12-16 08:00:00"
+    for part in ("hour", "run"):
+        assert [r["agent"] for r in zero[part]["rows"]] == NAMES + ["family"]
+        for r in zero[part]["rows"]:
+            assert cells(zero, part, r["agent"]) == ((0, 0), (0, 0), (0, 0), 0)
+            assert all(r[k]["share"] is None and r[k]["share_text"] == "-" for k in ("invalid", "fallbacks", "impossible"))
+    assert not any(r["dead"] for r in zero["hour"]["rows"])
+
+    # --- less than one hour: the window is every step there is ---
+    early = errors(conn, 5)
+    assert early["hour"]["first_tick"] == 0 and early["hour"]["steps"] == 5
+    assert early["hour"]["rows"] == [{**r, "dead": False} for r in early["run"]["rows"]]
+    assert cells(early, "run", "Ben") == ((0, 5), (1, 5), (0, 0), 0)        # the fallback's events left out
+    assert cells(early, "run", "Mia") == ((0, 1), (0, 1), (1, 1), 0)
+    assert cells(early, "run", "Vera") == ((1, 1), (0, 1), (0, 0), 0)       # one invalid, not two rows
+    assert row(early, "run", "Vera")["invalid"]["share_text"] == "100.0%"
+
+    # --- exactly one hour: tick 130 counts steps 10..129, not 9, not 130 ---
+    full = errors(conn, 130)
+    assert full["hour"]["first_tick"] == 10 and full["hour"]["steps"] == 120
+    assert full["hour"]["first_sim_time"] == "2026-12-16 08:05:00"
+    assert cells(full, "hour", "Ana") == ((0, 2), (0, 2), (0, 1), 1)        # step 9's impossible is out
+    assert cells(full, "run", "Ana") == ((0, 3), (0, 3), (1, 2), 1)         # ...but in the whole run
+    assert errors(conn, 131)["run"]["rows"][0]["impossible"]["count"] == 2  # step 130 counts from snapshot 131
+    assert row(full, "run", "Ana")["impossible"]["share_text"] == "50.0%"
+    # a share of 1/16 rounds like Python: 6.2% (toFixed(1) would say 6.3%)
+    assert cells(full, "run", "Ben") == ((0, 16), (1, 16), (0, 0), 0)
+    assert row(full, "run", "Ben")["fallbacks"]["share_text"] == "6.2%"
+    assert row(full, "run", "Ben")["invalid"]["share_text"] == "0.0%"
+    assert cells(full, "hour", "Ben") == ((0, 6), (0, 6), (0, 0), 0)        # steps 10..15
+
+    # --- a dead agent: dead before the window -> "dead"; died inside it -> its counts ---
+    assert row(full, "hour", "Mia")["dead"] is True                         # dead since snapshot 5
+    assert cells(full, "run", "Mia") == ((0, 1), (0, 1), (1, 1), 0)         # keeps the whole-run numbers
+    assert row(full, "hour", "Leo")["dead"] is False                        # died at snapshot 60
+    assert cells(full, "hour", "Leo") == ((0, 1), (1, 1), (0, 0), 0)
+    assert "dead" not in row(full, "run", "Leo")                            # the whole run has no "dead"
+    assert row(errors(conn, 60 + 120), "hour", "Leo")["dead"] is True       # an hour later: dead all hour
+    # the family is the sum, dead agents included, and never "dead"
+    family = row(full, "hour", "family")
+    assert family["family"] and family["dead"] is False
+    assert cells(full, "hour", "family") == ((0, 9), (1, 9), (0, 1), 1)
+    assert cells(full, "run", "family") == ((1, 22), (2, 22), (2, 3), 1)
+    assert row(full, "run", "family")["impossible"]["share_text"] == "66.7%"
+    assert errors(conn, 999) is None                                       # not saved
+    assert json.loads(json.dumps(full)) == full
+
+    # --- a rules run: no model decisions, so invalid is "-"; fallbacks 0 of all decisions ---
+    conn = db.connect(":memory:")
+    make_run(conn, steps=10, brain="rules",
+             fill=lambda world, log: [log.decide(name, "rest", by="rules") for name in NAMES])
+    rules = errors(conn, 10)
+    assert cells(rules, "run", "Ana") == ((0, 0), (0, 10), (0, 0), 0)
+    assert row(rules, "run", "Ana")["invalid"]["share_text"] == "-"
+    assert row(rules, "run", "family")["fallbacks"]["share_text"] == "0.0%"
+
+    # --- the run's own TICK_SECONDS: 60 s ticks make an hour 60 steps ---
+    conn = db.connect(":memory:")
+    make_run(conn, steps=100, seconds=60)
+    assert errors(conn, 100)["hour"]["first_tick"] == 40
+
+    # --- the whole run equals the sum of the days of metrics/errors.py, over two analysis days ---
+    from metrics.base import load_run
+    from metrics import errors as measured
+
+    def busy(world, log):
+        s = log.step
+        if world.clock.ticks >= 300:
+            agent_of(world, "Vera").dead = True                                 # a dead agent: no_data days
+        for i, name in enumerate(NAMES):
+            if name == "Vera" and world.clock.ticks > 300:
+                continue
+            k = s + 3 * i
+            if k % 7 == 0:
+                log.decide(name, "eat", by="fallback")
+                log.event(name, "impossible", "eat", "no food")                  # a fallback's: left out
+            elif k % 5 == 0:
+                log.decide(name, "eat")
+                log.event(name, "impossible", "eat", "no food")
+            elif k % 11 == 0:
+                log.decide(name, "go", "forest")
+                log.event(name, "cancelled", "pick", "60/600 s done, chose go")
+                log.event(name, "started", "go", "45 s")
+            elif k % 13 == 0:
+                log.decide(name, "rest", by="rules")
+                log.event(name, "cancelled", "chop", "collapsed")
+            elif k % 2 == 0:
+                log.decide(name, "rest")
+            if k % 17 == 0:
+                log.call(name, purpose="decide-retry")
+
+    conn = db.connect(":memory:")
+    make_run(conn, start="2026-12-16 04:00:00", steps=6 * 120, fill=busy)   # 04:00..10:00: days 1 and 2
+    run = load_run(conn)
+    shown = errors(conn, run.latest_tick)
+
+    def day_sum(result, name, key):
+        days = result["family"] if name == "family" else result["agents"][name]
+        return sum(d[key] or 0 for d in days)
+
+    for name in NAMES + ["family"]:
+        r = row(shown, "run", name)
+        assert (r["fallbacks"]["count"], r["fallbacks"]["of"]) == (
+            day_sum(measured.fallbacks(conn, run), name, "fallbacks"),
+            day_sum(measured.fallbacks(conn, run), name, "decisions")), name
+        assert (r["impossible"]["count"], r["impossible"]["of"]) == (
+            day_sum(measured.impossible_choices(conn, run), name, "impossible"),
+            day_sum(measured.impossible_choices(conn, run), name, "choices")), name
+        assert r["cancelled"]["count"] == day_sum(measured.abandoned_actions(conn, run), name, "abandoned"), name
+    assert row(shown, "run", "family")["fallbacks"]["count"] > 0       # the comparison isn't all zeros
+    assert row(shown, "run", "family")["impossible"]["count"] > 0
+    assert row(shown, "run", "family")["cancelled"]["count"] > 0
+    print("errors tests passed")
 
     print("all view tests passed")

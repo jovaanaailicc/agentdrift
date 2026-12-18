@@ -313,7 +313,7 @@ body {
     color: var(--text);
 }
 
-/* ---------- right column: the two tabs (Activity, Cost) ---------- */
+/* ---------- right column: the tabs (Activity, Cost, Errors, Notes) ---------- */
 #right {
     display: flex;
     flex-direction: column;
@@ -476,7 +476,8 @@ body {
 .muted {
     color: var(--muted);
 }
-#cost-panel h3 {
+#cost-panel h3,
+#errors-panel h3 {           /* the Errors tab's headings look like the Cost tab's */
     margin: 14px 0 6px;
     font-size: 13px;
     font-weight: 600;
@@ -484,10 +485,12 @@ body {
     text-transform: uppercase;
     letter-spacing: 0.05em;
 }
-#cost-panel h3:first-child {
+#cost-panel h3:first-child,
+#errors-body h3:first-child {
     margin-top: 4px;
 }
-#cost-panel p {
+#cost-panel p,
+#errors-panel p {
     margin: 4px 0;
 }
 
@@ -522,6 +525,17 @@ body {
 }
 .cost-table tr.total td {
     font-weight: 600;
+}
+
+/* ---------- the Errors tab: two tables like the Cost tab's (.cost-table) ---------- */
+.errors-table th.num {
+    white-space: normal;    /* "invalid answers" may wrap in a narrow column; the numbers don't */
+    vertical-align: bottom;
+}
+.errors-table th[title] {   /* the column titles explain their count on mouse-over */
+    cursor: help;
+    text-decoration: underline dotted var(--border);
+    text-underline-offset: 3px;
 }
 
 /* the projection: a track from $0 to the right end; app.js sets each part's width or left in %.

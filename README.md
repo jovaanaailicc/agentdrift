@@ -138,10 +138,11 @@ python server.py                  # shows the newest runs/runN.db
 python server.py runs/run3.db     # or a specific run
 ```
 
-Then open http://127.0.0.1:5000. The page shows the village map, the logs, the agents' current state, and three tabs:
+Then open http://127.0.0.1:5000. The page shows the village map, the logs, the agents' current state, and four tabs:
 
 - **Activity:** what each agent did and said
 - **Cost:** cost of the last step, the session and the whole run, tokens, cache savings, cost per purpose, per agent and per hour, and a projection for the whole run against the cost limits
+- **Errors:** live error counters per agent and for the family, for the last village hour and the whole run: invalid answers (asked again), fallbacks, impossible choices and cancelled actions; the column titles explain each one on mouse-over
 - **Notes:** one agent's memory: its newest midnight summary and its notes (what it sees in its notebook, or all of them)
 
 Open http://127.0.0.1:5000/metrics (or click **Metrics** in the page's header) for the measurements: the same tables as `python -m metrics` (see below), one analysis day at a time, grouped by research question (personality, routines, memory, relationships, errors and cost). The buttons at the top switch the day; the newest day is chosen at first and the choice is remembered. Every title explains its measurement on mouse-over. The page asks the server again 5 minutes after each answer, or at once with **Refresh**; the header shows when the numbers were calculated and which village moment they describe. **Live page** goes back.

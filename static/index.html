@@ -7,7 +7,7 @@
 </head>
 <body>
 <!-- The boxes of the page, empty: app.js fills every one of them from /api/state, /api/logs,
-     /api/activity, /api/cost and /api/memory every 3 s, and finds each one by its id.
+     /api/activity, /api/cost, /api/errors and /api/memory every 3 s, and finds each one by its id.
      Where each box goes on the screen is decided in style.css (#page, grid-template-areas),
      not by the order here. -->
 <div id="page">
@@ -56,11 +56,12 @@
         </table>
     </section>
 
-    <!-- ===== right column: Activity, Cost and Notes tabs ===== -->
+    <!-- ===== right column: Activity, Cost, Errors and Notes tabs ===== -->
     <div id="right" class="box">
         <div class="tabs">
             <button class="tab active" id="tab-activity">Activity</button>
             <button class="tab" id="tab-cost">Cost</button>
+            <button class="tab" id="tab-errors">Errors</button>
             <button class="tab" id="tab-notes">Notes</button>
         </div>
 
@@ -123,6 +124,22 @@
                     <thead><tr><th>agent</th><th class="num">calls</th><th class="num">cost</th></tr></thead>
                     <tbody id="agent-cost-rows"></tbody>
                 </table>
+            </div>
+        </div>
+
+        <!-- Errors: hidden until its tab is clicked; loaded from /api/errors only while it is open.
+             app.js fills both tables (header and rows); the column titles explain each count on
+             mouse-over -->
+        <div id="errors-panel" class="panel hidden">
+            <p id="errors-message" class="muted">loading…</p>
+
+            <div id="errors-body" class="hidden">   <!-- shown once the first answer arrived -->
+                <h3 id="errors-hour-title">Last village hour</h3>
+                <table class="cost-table errors-table" id="errors-hour"></table>
+
+                <h3>Whole run</h3>
+                <p id="errors-run-note" class="muted">-</p>
+                <table class="cost-table errors-table" id="errors-run"></table>
             </div>
         </div>
 

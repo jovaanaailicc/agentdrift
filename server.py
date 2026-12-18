@@ -285,6 +285,16 @@ def api_cost():
     return _read(work)
 
 
+@app.get("/api/errors")
+def api_errors():
+    """The Errors tab's counters (view.errors): the last village hour and the whole run, ?tick=N."""
+    asked = _whole_number("tick", None)
+
+    def work(conn):
+        return view.errors(conn, _tick(conn, asked))
+    return _read(work)
+
+
 @app.get("/api/memory")
 def api_memory():
     """One agent's memory for the Notes tab: ?agent=Ana (required), ?tick=N, ?limit=500."""
@@ -483,6 +493,25 @@ def _tests() -> None:
         assert client.get("/api/cost?tick=1").json["last_step"] == 0.75     # step 0: both calls
         assert old["projection"]["estimate"] is None                        # no rate at tick 0
         for url, code in [("/api/cost?tick=99", 404), ("/api/cost?tick=abc", 400), ("/api/cost?tick=", 400)]:
+            r = client.get(url)
+            assert r.status_code == code and list(r.json) == ["error"], (url, r.status_code, r.json)
+
+        # /api/errors: the same tick rules as /api/cost. Step 0: Ana decided (ai), Ben's was a fallback
+        r = client.get("/api/errors")
+        assert r.status_code == 200 and list(r.json) == ["tick", "hour", "run"] and r.json["tick"] == 2, r.json
+        assert r.json["hour"]["first_tick"] == 0 and r.json["hour"]["steps"] == 2    # less than an hour
+        rows = {row["agent"]: row for row in r.json["run"]["rows"]}
+        assert list(rows) == ["Ana", "Ben", "Vera", "Leo", "Mia", "family"]
+        assert rows["Ben"]["fallbacks"] == {"count": 1, "of": 1, "share": 1.0, "share_text": "100.0%"}
+        assert rows["Ana"]["fallbacks"]["share_text"] == "0.0%"
+        assert rows["Vera"]["fallbacks"]["share_text"] == "-" and rows["Vera"]["cancelled"] == {"count": 0}
+        assert rows["family"]["fallbacks"]["count"] == 1 and rows["family"]["family"] is True
+        assert all(row["dead"] is False for row in r.json["hour"]["rows"])
+        old = client.get("/api/errors?tick=0").json                    # no step done yet
+        assert old["tick"] == 0 and old["run"]["steps"] == 0
+        assert all(row["fallbacks"]["count"] == 0 for row in old["run"]["rows"])
+        for url, code in [("/api/errors?tick=99", 404), ("/api/errors?tick=-1", 404),
+                          ("/api/errors?tick=abc", 400), ("/api/errors?tick=", 400)]:
             r = client.get(url)
             assert r.status_code == code and list(r.json) == ["error"], (url, r.status_code, r.json)
 

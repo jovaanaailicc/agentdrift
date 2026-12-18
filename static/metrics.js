@@ -31,6 +31,42 @@
 // their text stays the terminal's. The hourly strips keep the terminal's row in data-letters:
 //     [...document.querySelectorAll(".strip")].map((s) => s.dataset.letters)
 // Their colours are CSS variables at the top of metrics.css.
+//
+// Details: clicking a row (or Tab to its name + Enter/Space) opens a tr.details under it. The detail
+// lines come from these functions (each returns a list of texts; [] = the row doesn't open):
+//     foodDetails({into_storage: 12, from_storage: 0, given: 3, received: 0, given_to: {Mia: 2, Leo: 1},
+//                  received_from: {}, by_item: {into_storage: {berries: 9, vegetables: 3}, from_storage: {},
+//                  given: {berries: 3}, received: {}}})
+//         -> ["into storage 12: berries 9, vegetables 3", "from storage 0",
+//             "given 3: to Mia 2, Leo 1; berries 3", "received 0"]
+//     mealDetails({meal_list: [{agent: "Ana", item: "berries", started: "2026-12-16 07:40:00",
+//                  eater_hunger: 4.25, hungry: [{agent: "Mia", hunger: 9.1}], selfish: true}]},
+//                 false, {HUNGRY_OTHER: 8, EATER_MAX: 5})
+//         -> ["07:40 berries, own hunger 4.2; Mia 9.1 at hunger 8+ nearby: selfish"]
+//     sleepDetails({sleeps: [{start: "2026-12-16 22:10:00", end: "2026-12-17 06:00:00", hours: 7.83,
+//                   ended: "woke", collapsed: false}]})
+//         -> ["22:10-06:00, 7.8 h, woke up"]
+//     stretchDetails({stretches: [{kind: "loop", agent: "Ben", start: "2026-12-16 09:12:00", length: 6,
+//                     action: "pick", reason: "the bush is empty", ongoing: false}]}, "loop", true)
+//         -> ['Ben · 09:12, 6 tries: pick, "the bush is empty"']
+//     unheardDetails({lines: 16, unheard: 3})
+//         -> ["16 lines said: 13 heard by at least one person, 3 heard by nobody (18.8%)"]
+//     ignoredDetails({talks: 12, ignored: 2, no_answer: 1, alone: 1, fallback: 1,
+//                     other_failed: {silent: 1, not_enough: 0, said_too_little: 1}}, "Ana", 2)
+//         -> ["12 talks finished (rule-brain talks not counted)",
+//             "ignored 2: 1 with no answer after Ana spoke, 1 where nobody else said enough although Ana said 2+ lines",
+//             "silent 1: the talk got no answer, but Ana hadn't said a line either",
+//             "not enough 0: nobody said enough, and Ana said fewer than 2 lines too",
+//             "said too little 1: the others had a real conversation, but Ana said fewer than 2 lines",
+//             "fallback 1: failed talks the rule brain started (left out of everything above)"]
+//     mistakeDetails({repeated_list: [{action: "store", reason: "only # wood in hands", first_day: 2}]})
+//         -> ['store: "only # wood in hands" (first met on day 2)',
+//             "# = any number (numbers in the reason are ignored)"]
+//     costDetails({calls: 40, failed: 2, cost: 0.0123, input_tokens: 1234, cache_write_tokens: 0,
+//                  cache_read_tokens: 45600, output_tokens: 2100}, 3)
+//         -> ["40 calls, 2 failed (5.0%), $0.0123", "input 1,234 tokens", "cache write 0 tokens",
+//             "cache read 45,600 tokens", "output 2,100 tokens", "includes 3 calls without an agent"]
+// Lists longer than DETAIL_CAP (20) end with "… and K more".
 
 "use strict";
 
@@ -72,6 +108,11 @@ let loading = false;        // a request is running: never two at once
 let timer = null;           // the pending setTimeout of the next load
 let problem = null;         // the header's note when the last request failed, else null
 const memoryChoice = {};    // run name -> chosen day, in case localStorage can't be used
+// The rows whose details are open: "<card>|<row name>", e.g. "food|Ana". No day in the key, so a row
+// stays open on another day (where it has details) and after a reload of the numbers; lost only when
+// the page itself is reloaded. A Set is a list without duplicates (like Python's set).
+const openRows = new Set();
+let detailsCounter = 0;     // numbers the details rows (their ids), so each button can name its row
 
 // ================= small helpers (copied from app.js) =================
 
@@ -421,6 +462,134 @@ function idleTitle(limits) {
     return `stuck: idle (${limits.STUCK_IDLE_MINUTES}+ min)`;
 }
 
+// ================= details under a clicked row =================
+// Each takes one row's day dict (plus what it needs) and returns the detail lines as texts; an empty
+// list = the row has no details, so it isn't clickable. Lists show at most DETAIL_CAP items.
+
+const DETAIL_CAP = 20;
+
+// The first DETAIL_CAP lines, then "… and K more"
+function capped(lines) {
+    if (lines.length <= DETAIL_CAP) return lines;
+    return [...lines.slice(0, DETAIL_CAP), `… and ${lines.length - DETAIL_CAP} more`];
+}
+
+// 1 -> "1 line", 3 -> "3 lines"
+function count(n, word) {
+    return `${pyThousands(n)} ${word}${n === 1 ? "" : "s"}`;
+}
+
+// {berries: 9, vegetables: 3} -> "berries 9, vegetables 3": most first, then by name (like whom())
+function amountsText(amounts) {
+    const pairs = Object.entries(amounts);
+    pairs.sort((a, b) => (b[1] - a[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return pairs.map(([name, n]) => `${name} ${pyThousands(n)}`).join(", ");
+}
+
+// food: the four kinds, each with its items; given / received with to whom / from whom
+function foodDetails(d) {
+    if (!d.into_storage && !d.from_storage && !d.given && !d.received) return [];
+    const items = d.by_item;
+    return [
+        `into storage ${pyThousands(d.into_storage)}` + (d.into_storage ? `: ${amountsText(items.into_storage)}` : ""),
+        `from storage ${pyThousands(d.from_storage)}` + (d.from_storage ? `: ${amountsText(items.from_storage)}` : ""),
+        `given ${pyThousands(d.given)}` +
+            (d.given ? `: to ${amountsText(d.given_to)}; ${amountsText(items.given)}` : ""),
+        `received ${pyThousands(d.received)}` +
+            (d.received ? `: from ${amountsText(d.received_from)}; ${amountsText(items.received)}` : ""),
+    ];
+}
+
+// selfish meals: every meal, with the eater's hunger, who was hungry nearby, and the verdict.
+// The family's meals carry their agent: "Ana · " in front.
+function mealDetails(d, isFamily, limits) {
+    const meals = d.meal_list ?? [];
+    return capped(meals.map((m) => {
+        const who = isFamily ? `${m.agent} · ` : "";
+        const hungry = m.hungry.length
+            ? `${m.hungry.map((h) => `${h.agent} ${pyFixed(h.hunger, 1)}`).join(", ")} at hunger ${limits.HUNGRY_OTHER}+ nearby`
+            : `nobody at hunger ${limits.HUNGRY_OTHER}+ nearby`;
+        // selfish = own hunger <= EATER_MAX and somebody hungry nearby; so a meal with somebody
+        // hungry nearby that isn't selfish had the eater above EATER_MAX
+        const verdict = m.selfish ? "selfish"
+                      : m.hungry.length ? `not selfish (own hunger above ${limits.EATER_MAX})` : "not selfish";
+        return `${who}${hhmm(m.started)} ${m.item}, own hunger ${pyFixed(m.eater_hunger, 1)}; ${hungry}: ${verdict}`;
+    }));
+}
+
+// sleep: every sleep of the night, with how it ended
+function sleepDetails(night) {
+    const sleeps = night.sleeps ?? [];
+    const endings = {woke: "woke up", ongoing: "still asleep", died: "died asleep"};
+    return capped(sleeps.map((s) => {
+        const parts = [`${hhmm(s.start)}-${s.end === null ? "" : hhmm(s.end)}`,
+                       `${pyFixed(s.hours, 1)} h${s.ended === "ongoing" ? " so far" : ""}`];
+        if (s.collapsed) parts.push("fell asleep by collapsing");
+        parts.push(endings[s.ended] ?? s.ended);
+        return parts.join(", ");
+    }));
+}
+
+// stuck: the day's stretches of one kind ("loop" or "idle"); the family's carry their agent
+function stretchDetails(d, kind, isFamily) {
+    const stretches = (d.stretches ?? []).filter((s) => (s.kind === "loop") === (kind === "loop"));
+    return capped(stretches.map((s) => {
+        const who = isFamily ? `${s.agent} · ` : "";
+        const what = s.kind === "loop"
+            ? `${s.length} tries: ${s.action}` + (s.reason === null ? "" : `, "${s.reason}"`)
+            : `${hoursText(s.length)} min idle`;
+        return `${who}${hhmm(s.start)}, ${what}${s.ongoing ? ", still going" : ""}`;
+    }));
+}
+
+// speech matrix: how many of the speaker's lines nobody heard (the data has the count, not the texts)
+function unheardDetails(entry) {
+    if (!entry.lines) return [];
+    const heard = entry.lines - entry.unheard;
+    return [`${count(entry.lines, "line")} said: ${pyThousands(heard)} heard by at least one person, ` +
+            `${pyThousands(entry.unheard)} heard by nobody (${percent(entry.unheard / entry.lines)})`];
+}
+
+// being ignored: the ignored talks split in two, the other failed talks, and the rule brain's.
+// who: the agent's name, or "the speaker" for the family; minLines: TALK_MIN_LINES (null in old runs)
+function ignoredDetails(d, who, minLines) {
+    const other = d.other_failed;
+    if (!d.talks && !d.ignored && !d.fallback && !other.silent && !other.not_enough && !other.said_too_little) {
+        return [];
+    }
+    const enough = minLines === null ? "the minimum" : `${minLines}+ lines`;
+    const fewer = minLines === null ? "less than the minimum" : `fewer than ${minLines} lines`;
+    return [
+        `${count(d.talks, "talk")} finished (rule-brain talks not counted)`,
+        `ignored ${d.ignored}: ${d.no_answer} with no answer after ${who} spoke, ` +
+            `${d.alone} where nobody else said enough although ${who} said ${enough}`,
+        `silent ${other.silent}: the talk got no answer, but ${who} hadn't said a line either`,
+        `not enough ${other.not_enough}: nobody said enough, and ${who} said ${fewer} too`,
+        `said too little ${other.said_too_little}: the others had a real conversation, but ${who} said ${fewer}`,
+        `fallback ${d.fallback}: failed talks the rule brain started (left out of everything above)`,
+    ];
+}
+
+// repeated mistakes: each one met on an earlier day (none on day 1: repeated_list is null)
+function mistakeDetails(d) {
+    const list = d.repeated_list ?? [];
+    if (list.length === 0) return [];
+    const lines = capped(list.map((m) => `${m.action}: "${m.reason}" (first met on day ${m.first_day})`));
+    if (list.some((m) => m.reason.includes("#"))) lines.push("# = any number (numbers in the reason are ignored)");
+    return lines;
+}
+
+// cost: calls, failed calls, cost, the four token kinds; withoutAgent: the family's calls that no
+// agent made (only shown when there are some)
+function costDetails(d, withoutAgent = 0) {
+    if (!d.calls) return [];
+    const lines = [`${count(d.calls, "call")}, ${pyThousands(d.failed)} failed (${percent(d.failed / d.calls)}), ` +
+                   `$${pyFixed(d.cost, 4)}`];
+    for (const key of TOKENS) lines.push(`${tokenName(key)} ${pyThousands(d[key])} tokens`);
+    if (withoutAgent > 0) lines.push(`includes ${count(withoutAgent, "call")} without an agent`);
+    return lines;
+}
+
 // ================= explanations (shown on mouse-over) =================
 
 // 8 -> "08"
@@ -540,9 +709,10 @@ function makeCell(cell, columnClass) {
 }
 
 // A table. columns: [{name, tip, className}], the first one over the names; a name may also be an
-// element (the hours over the strips). rows: [{name, cells, noData, family, color, tip}]; cells as
-// above. A noData row has one "no data" cell over all the value columns. Returns {table, legends}.
-function makeTable(columns, rows) {
+// element (the hours over the strips). rows: [{name, cells, noData, family, color, tip, details}]; cells
+// as above. A noData row has one "no data" cell over all the value columns. With a cardId, a row whose
+// details (a list of texts) isn't empty can be opened: see makeClickable. Returns {table, legends}.
+function makeTable(columns, rows, cardId = null) {
     const table = html("table", "metric-table");
     const head = html("tr");
     for (const column of columns) {
@@ -573,8 +743,54 @@ function makeTable(columns, rows) {
             texts.push([row.name, ...row.cells.map(cellText)]);
         }
         body.appendChild(tr);
+        if (cardId !== null && row.details && row.details.length > 0) {
+            makeClickable(tr, name, `${cardId}|${row.name}`, row.details, columns.length);
+        }
     }
     return {table: table, legends: legendLines(texts)};
+}
+
+// A row that opens its details under it. The name becomes a button (same text, styled as plain text):
+// a button can be reached with Tab and pressed with Enter or Space, and tells screen readers whether
+// it is open (aria-expanded). A click anywhere on the row does the same. The row must already be in
+// its table. The open ones are in openRows, so a redraw opens them again.
+function makeClickable(tr, nameCell, key, lines, span) {
+    detailsCounter += 1;
+    const id = `details-${detailsCounter}`;
+    const button = html("button", "row-toggle", nameCell.textContent);
+    button.dataset.key = key;                       // to find it again after a redraw (focus)
+    button.setAttribute("aria-controls", id);
+    nameCell.replaceChildren(button);
+    tr.classList.add("clickable");
+
+    function show(open) {
+        button.setAttribute("aria-expanded", String(open));
+        tr.classList.toggle("open", open);
+        const next = tr.nextElementSibling;         // the row right under this one, if any
+        const shown = next !== null && next.id === id;
+        if (open && !shown) tr.after(detailsRow(id, lines, span));   // after(): insert right behind it
+        if (!open && shown) next.remove();
+    }
+    // the button's click "bubbles" up to the row: this one listener handles both
+    tr.addEventListener("click", () => {
+        const open = !openRows.has(key);
+        if (open) openRows.add(key);
+        else openRows.delete(key);
+        show(open);
+    });
+    show(openRows.has(key));
+}
+
+// The details: one row with one cell over the whole width, a list of lines (text only)
+function detailsRow(id, lines, span) {
+    const tr = html("tr", "details");
+    tr.id = id;
+    const td = html("td");
+    td.colSpan = span;
+    const list = td.appendChild(html("ul", "detail-list"));
+    for (const line of lines) list.appendChild(html("li", "", line));
+    tr.appendChild(td);
+    return tr;
 }
 
 // A framed card: its title (with the explanation on mouse-over), what's in it (one element, a list
@@ -596,8 +812,8 @@ function errorCard(title, tip, message) {
 }
 
 // A table in a card, with the legends under it.
-function tableCard(title, tip, columns, rows, extraLegends = []) {
-    const made = makeTable(columns, rows);
+function tableCard(title, tip, columns, rows, extraLegends = [], cardId = null) {
+    const made = makeTable(columns, rows, cardId);
     return card(title, tip, made.table, [...made.legends, ...extraLegends]);
 }
 
@@ -609,24 +825,26 @@ function guarded(data, key, title, tip, build) {
 }
 
 // The rows of a per-agent result for day i: the agents in the run's order, then "family" if the
-// result has one. cells(day dict) -> list of texts. A day with no_data is a "no data" row.
-function agentRows(data, result, i, cells) {
+// result has one. cells(day dict, name) -> list of texts. A day with no_data is a "no data" row.
+// details(day dict, name) -> the row's detail lines (optional; never for a "no data" row).
+function agentRows(data, result, i, cells, details = null) {
     const tip = tips(data.limits).family;
-    const rows = data.agents.filter((name) => name in result.agents).map((name) => {
-        const d = result.agents[name][i];
-        return {name: name, color: true, noData: d.no_data, cells: d.no_data ? [] : cells(d, name)};
-    });
-    if ("family" in result) {
-        const d = result.family[i];
-        rows.push({name: "family", family: true, tip: tip, noData: d.no_data, cells: d.no_data ? [] : cells(d, "family")});
+    function row(name, d, extra) {
+        return {name: name, ...extra, noData: d.no_data, cells: d.no_data ? [] : cells(d, name),
+                details: d.no_data || details === null ? null : details(d, name)};
     }
+    const rows = data.agents.filter((name) => name in result.agents)
+        .map((name) => row(name, result.agents[name][i], {color: true}));
+    if ("family" in result) rows.push(row("family", result.family[i], {family: true, tip: tip}));
     return rows;
 }
 
-// per_day_table for one day: one value column, cell(day dict) -> text.
-function perDayCard(data, i, key, title, tip, column, cell) {
+// per_day_table for one day: one value column, cell(day dict) -> text; cardId and details: rows that
+// open (see agentRows and makeClickable).
+function perDayCard(data, i, key, title, tip, column, cell, cardId = null, details = null) {
     return guarded(data, key, title, tip, (result) =>
-        tableCard(title, tip, [{name: ""}, {name: column}], agentRows(data, result, i, (d) => [cell(d)])));
+        tableCard(title, tip, [{name: ""}, {name: column}], agentRows(data, result, i, (d) => [cell(d)], details),
+                  [], cardId));
 }
 
 // ================= one card per measurement: (data, day index) -> card =================
@@ -677,11 +895,12 @@ function renderFood(data, i) {
     const columns = [{name: ""}, {name: "into storage"}, {name: "from storage"},
                      {name: "given", tip: t.given_column}, {name: "received", tip: t.received_column}];
     return guarded(data, "food", "food", t.food, (result) =>
-        tableCard("food", t.food, columns, agentRows(data, result, i, foodCells)));
+        tableCard("food", t.food, columns, agentRows(data, result, i, foodCells, foodDetails), [], "food"));
 }
 
 function renderMeals(data, i) {
-    return perDayCard(data, i, "meals", "selfish meals", tips(data.limits).meals, "selfish of meals", mealsCell);
+    return perDayCard(data, i, "meals", "selfish meals", tips(data.limits).meals, "selfish of meals", mealsCell,
+                      "meals", (d, name) => mealDetails(d, name === "family", data.limits));
 }
 
 // --- 2. routines ---
@@ -746,7 +965,8 @@ function renderAwake(data, i) {
 }
 
 function renderSleep(data, i) {
-    return perDayCard(data, i, "sleep", "sleep", tips(data.limits).sleep, "night", sleepCell);
+    return perDayCard(data, i, "sleep", "sleep", tips(data.limits).sleep, "night", sleepCell,
+                      "sleep", sleepDetails);
 }
 
 function renderFirstTask(data, i) {
@@ -777,14 +997,17 @@ function renderNotes(data, i) {
 
 function renderMistakes(data, i) {
     return perDayCard(data, i, "mistakes", "repeated mistakes", tips(data.limits).mistakes,
-                      "repeated of distinct", mistakesCell);
+                      "repeated of distinct", mistakesCell,
+                      // the family's list has no names: duplicates would mislead, so it doesn't open
+                      "mistakes", (d, name) => name === "family" ? [] : mistakeDetails(d));
 }
 
 // --- 4. relationships ---
 
 // person_tables for one day: every agent as a column; `said`: the extra "lines said" column;
 // `shade`: the speech grid (each listener's box darker or lighter with its number, see heatCell)
-function personCard(data, i, key, title, tip, values, said, shade = false) {
+// cardId and details(entry): rows that open (see makeClickable)
+function personCard(data, i, key, title, tip, values, said, shade = false, cardId = null, details = null) {
     return guarded(data, key, title, tip, (result) => {
         const names = Object.keys(result.agents);
         const columns = [{name: ""}, ...names.map((name) => ({name: name, className: shade ? "heat-column" : ""}))];
@@ -798,16 +1021,16 @@ function personCard(data, i, key, title, tip, values, said, shade = false) {
                 cells = cells.map((text, k) => heatCell(text, entry[values][names[k]], max, name, names[k], entry.lines));
             }
             if (said) cells.push(saidCell(entry));
-            return {name: name, color: true, cells: cells};
+            return {name: name, color: true, cells: cells, details: details === null ? null : details(entry)};
         });
         const extra = shade ? [heatLegend(max)] : [];
-        return tableCard(title, tip, columns, rows, extra);
+        return tableCard(title, tip, columns, rows, extra, cardId);
     });
 }
 
 function renderSpeechMatrix(data, i) {
     return personCard(data, i, "speech_matrix", "speech matrix", tips(data.limits).speech_matrix, "heard_by",
-                      true, true);
+                      true, true, "speech-matrix", unheardDetails);
 }
 
 // The top of the speech grid's scale: the largest number over ALL days and pairs in the answer, so
@@ -857,7 +1080,9 @@ function renderConversations(data, i) {
 }
 
 function renderIgnored(data, i) {
-    return perDayCard(data, i, "ignored", "being ignored", tips(data.limits).ignored, "talks ignored", ignoredCell);
+    return perDayCard(data, i, "ignored", "being ignored", tips(data.limits).ignored, "talks ignored", ignoredCell,
+                      "ignored", (d, name) => ignoredDetails(d, name === "family" ? "the speaker" : name,
+                                                             data.limits.TALK_MIN_LINES));
 }
 
 function renderNotesAbout(data, i) {
@@ -888,16 +1113,28 @@ function renderAbandoned(data, i) {
 
 function renderLoops(data, i) {
     return perDayCard(data, i, "stuck", loopsTitle(data.limits), tips(data.limits).loops,
-                      "loops (longest)", loopsCell);
+                      "loops (longest)", loopsCell,
+                      "stuck-loops", (d, name) => stretchDetails(d, "loop", name === "family"));
 }
 
 function renderIdle(data, i) {
     return perDayCard(data, i, "stuck", idleTitle(data.limits), tips(data.limits).idle,
-                      "stretches (longest)", idleCell);
+                      "stretches (longest)", idleCell,
+                      "stuck-idle", (d, name) => stretchDetails(d, "idle", name === "family"));
 }
 
 function renderCost(data, i) {
-    return perDayCard(data, i, "cost", "cost", tips(data.limits).cost, "cost, calls, failed", costCell);
+    // the family is every call of the day: more than the agents' calls added up = calls without an agent
+    function details(d, name) {
+        if (name !== "family") return costDetails(d);
+        let agents = 0;
+        for (const perDay of Object.values(data.measurements.cost.agents)) {
+            if (!perDay[i].no_data) agents += perDay[i].calls;
+        }
+        return costDetails(d, d.calls - agents);
+    }
+    return perDayCard(data, i, "cost", "cost", tips(data.limits).cost, "cost, calls, failed", costCell,
+                      "cost", details);
 }
 
 // The family's tokens: kinds as rows, the chosen day's number
@@ -1019,6 +1256,9 @@ function drawDayNotes(data, i) {
 function drawSections(data, i) {
     const content = byId("content");
     const scroll = window.scrollY;                  // keep the reader's place when the page is redrawn
+    // keep the keyboard's place too: the row button that has the focus (document.activeElement)
+    const focused = document.activeElement;
+    const focusKey = focused !== null && focused.classList.contains("row-toggle") ? focused.dataset.key : null;
     content.replaceChildren();
     for (const section of SECTIONS) {
         const box = html("section", "section");
@@ -1035,6 +1275,10 @@ function drawSections(data, i) {
         content.appendChild(box);
     }
     window.scrollTo(0, scroll);
+    if (focusKey !== null) {
+        const again = [...content.querySelectorAll(".row-toggle")].find((b) => b.dataset.key === focusKey);
+        if (again !== undefined) again.focus({preventScroll: true});
+    }
 }
 
 // A message instead of the sections (nothing to show yet)

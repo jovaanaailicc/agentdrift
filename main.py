@@ -198,7 +198,23 @@ def check_limits(conn: sqlite3.Connection, decided: list[str], can_stop: bool) -
     return stop
 
 
-def main() -> None:
+def schedule_wait(start: float, steps_done: int, now: float, tick_seconds: float) -> tuple[float, float]:
+    """The real-time schedule (REAL_TIME = True): step n+1 of this session is due at
+    start + n * tick_seconds, whatever the steps before it took. Returns (wait, behind): the seconds to
+    sleep until it is due, and how far past that moment `now` already is. Both are >= 0, at most one
+    is > 0. Behind: no wait until it has caught up, so delays never add up.
+    Plain numbers, no clock and no sleeping, so it can be tested."""
+    due = start + steps_done * tick_seconds
+    return max(0.0, due - now), max(0.0, now - due)
+
+
+def main(now=None, sleep=None) -> None:
+    """now and sleep: the clock and the pause of the real-time schedule. Tests give fakes
+    (None = the real ones: time.monotonic and time.sleep)."""
+    if now is None:
+        now = time.monotonic                # looked up now, not when the function was defined
+    if sleep is None:
+        sleep = time.sleep
     if settings.BRAIN not in ("rules", "ai"):
         raise ValueError(f"Unknown brain: {settings.BRAIN}")
     try:
@@ -218,12 +234,19 @@ def main() -> None:
         if check_limits(conn, [], can_stop=True):
             print(f"Saved up to tick {saved_tick}.")
             return
+        # this session's schedule (REAL_TIME): a continued run starts a new one here, so it never
+        # hurries through the time it was stopped
+        start = now()
+        steps = 0                           # steps done in this session
         while not world.clock.is_finished():
             decisions, events, messages, summaries, answers, sum_tick = tick(world, conn)
             db.save_tick(conn, world, decisions, events, messages, summaries, answers)
             saved_tick = world.clock.ticks
+            steps += 1
             counts.update(event.kind for event in events)
             total_cost += sum_tick
+            if settings.REAL_TIME:
+                show(world)                 # first: it clears the screen, so the lines below stay visible
             print(live_call(world, sum_tick, total_cost, conn, continued))
             if answers:
                 print(interview_line(conn, saved_tick - 1, answers))
@@ -233,11 +256,15 @@ def main() -> None:
                 print(f"Saved up to tick {saved_tick}.")
                 return
             if settings.REAL_TIME:
-                show(world)
-                time.sleep(settings.TICK_SECONDS)
+                if not world.clock.is_finished():           # no wait after the last step
+                    wait, behind = schedule_wait(start, steps, now(), settings.TICK_SECONDS)
+                    if behind > settings.TICK_SECONDS:
+                        print(f"behind schedule: {behind:.0f} s")
+                    if wait > 0:
+                        sleep(wait)         # Ctrl+C here: the step is already saved
             elif world.clock.ticks % ticks_per_frame == 0:
                 show(world)
-                time.sleep(settings.SHOW_PAUSE)
+                sleep(settings.SHOW_PAUSE)
     except KeyboardInterrupt:
         print(f"\nStopped. Saved up to tick {saved_tick}; run again to continue from there.")
         db.add_run_log(conn, "interrupted", "Ctrl+C")
@@ -260,8 +287,10 @@ def _test() -> None:
     import contextlib
     import io
     import math
+    import random
     import tempfile
     from sim.clock import SECONDS_PER_DAY
+    from sim.display import CLEAR_SCREEN
     from sim.llm import Reply
     from sim.situation import ASLEEP_QUESTION, notebook_text, situation
 
@@ -441,6 +470,7 @@ def _test() -> None:
 
     # --- no later prompt contains a question or an answer: situation, notebook, midnight summary ---
     midnight = (24 - settings.SIM_START_HOUR) * 3600 // settings.TICK_SECONDS
+    use(with_model)                                         # play(False) left its own fake plugged in
     with_world.clock.ticks = midnight - 1                   # jump to 23:59:30 (nothing in between matters)
     run(with_world, with_conn, 3)                           # 23:59:30, 00:00:00 (summaries), 00:00:30
     assert len(with_model.of("summary")) == 5
@@ -509,6 +539,139 @@ def _test() -> None:
         finally:
             settings.RUNS_DIR = real_dir
     print("old run file tests passed")
+
+    # --- the real-time schedule: plain numbers (schedule_wait), no clock and no waiting ---
+    assert schedule_wait(0.0, 1, 7.0, 30) == (23.0, 0.0)       # calls took 7 s: wait 23 s
+    assert schedule_wait(0.0, 1, 0.0, 30) == (30.0, 0.0)       # 0 s: wait 30 s
+    assert schedule_wait(0.0, 1, 30.0, 30) == (0.0, 0.0)       # exactly 30 s: wait 0
+    assert schedule_wait(0.0, 1, 50.0, 30) == (0.0, 20.0)      # 50 s: wait 0, never negative
+
+    def simulate(call_times: list[float], start: float = 0.0) -> tuple[list[float], list[float]]:
+        """Plays the schedule like main(): each step takes its call time, then waits (none after the
+        last step). Returns when each step started and every wait."""
+        t, starts, waits = start, [], []
+        for n, call in enumerate(call_times, start=1):
+            starts.append(t)
+            t += call
+            if n < len(call_times):
+                wait, _ = schedule_wait(start, n, t, 30)
+                assert wait >= 0
+                waits.append(wait)
+                t += wait
+        return starts, waits
+
+    # one slow step of 100 s, then 7 s steps: no waiting until it is back on schedule (step 5 ends at 128,
+    # due at 150), then every step starts at a multiple of 30 s again
+    starts, waits = simulate([100] + [7] * 10)
+    assert starts[:5] == [0, 100, 107, 114, 121] and waits[:4] == [0, 0, 0, 0]
+    assert waits[4:] == [22] + [23] * 5
+    assert starts[5:] == [30 * n for n in range(5, 11)]
+    # a whole run: 8640 steps of 2..15 s; the last step starts exactly 8639 * 30 s after the first
+    rng = random.Random(42)
+    starts, waits = simulate([rng.randint(2, 15) for _ in range(8640)], start=5000.0)
+    assert starts[-1] - starts[0] == 8639 * 30 and len(waits) == 8639
+    # a continued run: the schedule counts from its own start, whatever tick it continues from
+    assert schedule_wait(123456.0, 1, 123463.0, 30) == (23.0, 0.0)
+    print("schedule tests passed")
+
+    # --- the real main() loop with a fake clock and a fake sleep (BRAIN = "rules": no model) ---
+    class FakeTime:
+        """time.monotonic and time.sleep for main(). The clock starts at 1000 s; every now() after the
+        first adds the next call time (the step's model calls happened in between). sleep records the
+        wait and moves the clock. stop_on: that sleep raises KeyboardInterrupt, as Ctrl+C in the wait."""
+        def __init__(self, call_times: list[float], stop_on: int | None = None):
+            self.t = 1000.0
+            self.call_times = list(call_times)
+            self.asked = 0
+            self.waits: list[float] = []
+            self.stop_on = stop_on
+
+        def now(self) -> float:
+            if self.asked > 0:
+                self.t += self.call_times.pop(0)
+            self.asked += 1
+            return self.t
+
+        def sleep(self, seconds: float) -> None:
+            self.waits.append(seconds)
+            if len(self.waits) == self.stop_on:
+                raise KeyboardInterrupt
+            self.t += seconds
+
+    def run_main(fake: FakeTime) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(now=fake.now, sleep=fake.sleep)
+        return out.getvalue()
+
+    last = settings.SIM_DAYS * SECONDS_PER_DAY // settings.TICK_SECONDS       # 8640
+
+    def near_end() -> None:
+        """runs/run1.db (in the temporary RUNS_DIR), 3 steps before the end."""
+        world = create_world()
+        conn = db.connect(str(run_path(1)))
+        db.start_run(conn, world, name="run1", brain="rules")
+        world.clock.ticks = last - 3
+        db.save_tick(conn, world, [], [])
+        conn.close()
+
+    saved = (settings.REAL_TIME, settings.BRAIN, settings.RUNS_DIR, settings.SIM_DAYS, sys.stdin)
+    try:
+        settings.BRAIN = "rules"
+        sys.stdin = io.StringIO()           # not a terminal: a continued run is continued without asking
+
+        # A: a new run, REAL_TIME = True; 7 s, then 100 s, then 7 s steps; Ctrl+C in the 3rd wait
+        settings.REAL_TIME = True
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            settings.RUNS_DIR = folder
+            fake = FakeTime([7, 100, 7, 7, 7, 7, 7], stop_on=3)
+            printed = run_main(fake)
+            # step 1 ends at 7: wait 23. Step 2 ends 70 s late, step 3 47 s late (both printed),
+            # steps 4 and 5 are 24 s and 1 s late (not printed, no wait), steps 6 and 7 wait again.
+            assert fake.waits == [23, 22, 23], fake.waits
+            assert fake.call_times == []
+            assert [line for line in printed.splitlines() if line.startswith("behind")] == \
+                   ["behind schedule: 70 s", "behind schedule: 47 s"]
+            assert "Stopped. Saved up to tick 7;" in printed
+            conn = db.connect(str(run_path(1)))
+            try:
+                assert conn.execute("SELECT MAX(tick) FROM world_state").fetchone()[0] == 7
+                assert [r[0] for r in conn.execute("SELECT kind FROM run_log")] == ["interrupted"]
+            finally:
+                conn.close()
+            # step 3, in the middle of the run: the map (clear screen) comes before its cost lines,
+            # and the behind line after them, with nothing clearing the screen in between
+            step2, step3, step4 = (printed.index(f"Tick num {n} (") for n in (2, 3, 4))
+            behind = printed.index("behind schedule: 47 s")
+            assert printed.rfind(CLEAR_SCREEN, 0, step3) > step2
+            assert step3 < behind < step4
+            assert CLEAR_SCREEN not in printed[step3:behind]
+
+        # B: continued 3 steps before the end, REAL_TIME = True: a new schedule, no wait after the last step
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            settings.RUNS_DIR = folder
+            near_end()
+            fake = FakeTime([7, 12])
+            printed = run_main(fake)
+            assert f"Continuing run1 from tick {last - 3}" in printed
+            assert fake.waits == [23, 18], fake.waits      # from this session's start, not from tick 0
+            assert fake.call_times == [] and fake.asked == 3       # the start and after steps 1 and 2 only
+            assert "behind" not in printed and "Finished." in printed
+
+        # C: the same with REAL_TIME = False: no schedule, only the redraw pause, as before
+        settings.REAL_TIME = False
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            settings.RUNS_DIR = folder
+            near_end()
+            fake = FakeTime([])
+            printed = run_main(fake)
+            per_frame = max(1, settings.SHOW_EVERY_SECONDS // settings.TICK_SECONDS)
+            pauses = [settings.SHOW_PAUSE for t in range(last - 2, last + 1) if t % per_frame == 0]
+            assert fake.waits == pauses, fake.waits
+            assert fake.asked == 1 and "behind" not in printed and "Finished." in printed
+    finally:
+        settings.REAL_TIME, settings.BRAIN, settings.RUNS_DIR, settings.SIM_DAYS, sys.stdin = saved
+    print("real-time loop tests passed")
 
     print("all main tests passed")
 

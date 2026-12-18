@@ -206,7 +206,7 @@ All settings are in [`sim/settings.py`](sim/settings.py). The ones you will chan
 | `SIM_DAYS` | `3` | how many simulated days a run lasts |
 | `SIM_START_HOUR` | `8` | the hour a run starts at |
 | `TICK_SECONDS` | `30` | simulated seconds per tick |
-| `REAL_TIME` | `False` | `True` waits 30 real seconds between ticks |
+| `REAL_TIME` | `False` | `True` starts a tick every 30 real seconds (the wait is what is left after the model calls; a late tick is caught up, never added up); the laptop must not sleep during a run |
 | `LLM_MODEL` | `"claude-haiku-5-5"` | the model each agent uses |
 | `LLM_ATTEMPTS`, `LLM_WAIT` | `10`, `30` | retries after temporary API errors, and seconds between them |
 | `COST_WARNING_USD`, `COST_STOP_USD`, `COST_BUDGET_USD` | `10`, `20`, `25` | cost limits for the whole run (all sessions) in $: `main.py` warns once at the first, stops at the second (also before the first tick of a continued run); the budget is only shown on the page. To go on after a cost stop, raise `COST_STOP_USD` and run `python main.py` again |

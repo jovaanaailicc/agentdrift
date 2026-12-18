@@ -12,8 +12,11 @@ NIGHT_START_HOUR = 22
 NIGHT_END_HOUR = 5   
 
 REAL_TIME = False
-# if true after every tick the laptop waits 30 seconds before another one
-# if false it starts another immediately
+# True: a step starts every TICK_SECONDS real seconds, on a schedule from when the loop starts; the wait
+# is only what is left after the model calls. A late step is caught up (no waiting until back on
+# schedule), never added up. A continued run starts a new schedule.
+# The laptop must not go to sleep during a run: afterwards it would rush through the missed steps.
+# False: the next step starts immediately
 
 # --- PLACES ---
 # name: (x, y, symbol). x goes right, y goes down, (0, 0) is the top-left corner.

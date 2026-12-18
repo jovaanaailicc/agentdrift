@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>agentdrift · metrics</title>
+    <!-- The theme (colours, fonts, .box, #header) comes from the live page's style.css;
+         metrics.css only adds what this page needs. This page never uses #page (the live
+         page's 100vh grid): here the whole page scrolls. -->
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/metrics.css">
+</head>
+<body>
+<!-- The measurements of the run, one analysis day at a time. metrics.js fills every box from
+     /api/metrics (when the page opens, 5 min after each answer, and with Refresh). -->
+
+<!-- ===== top: stays at the top of the window while the page scrolls ===== -->
+<div id="top">
+    <header id="header">
+        <span id="run-name">agentdrift</span>
+        <a id="live-link" href="/">Live page</a>
+        <span id="calc"></span>
+        <span id="calc-note"></span>
+        <button id="refresh" class="day-button">Refresh</button>
+    </header>
+
+    <!-- the day switch: metrics.js adds one button per day -->
+    <div id="day-bar"></div>
+    <div id="day-notes">
+        <div id="day-range"></div>
+        <div id="deaths"></div>
+    </div>
+</div>
+
+<!-- ===== the sections: metrics.js fills this (or puts a message here while there is nothing) ===== -->
+<main id="content">
+    <p id="message" class="muted">Calculating the measurements, this takes a few seconds…</p>
+</main>
+
+<!-- at the end of <body>: every element above exists when metrics.js runs -->
+<script src="/static/metrics.js"></script>
+</body>
+</html>

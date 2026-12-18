@@ -64,7 +64,7 @@ sim/
   comment.py       add or list comments in a run file
   display.py       terminal map and status table
   view.py          read-only queries for the web page
-static/            the web page: index.html, style.css, app.js
+static/            the web pages: index.html, style.css, app.js (live page); metrics.html, metrics.css, metrics.js (/metrics)
 runs/              run databases (not committed)
 ```
 
@@ -144,6 +144,8 @@ Then open http://127.0.0.1:5000. The page shows the village map, the logs, the a
 - **Cost:** cost of the last step, the session and the whole run, tokens, cache savings, cost per purpose, per agent and per hour, and a projection for the whole run against the cost limits
 - **Notes:** one agent's memory: its newest midnight summary and its notes (what it sees in its notebook, or all of them)
 
+Open http://127.0.0.1:5000/metrics (or click **Metrics** in the page's header) for the measurements: the same tables as `python -m metrics` (see below), one analysis day at a time, grouped by research question (personality, routines, memory, relationships, errors and cost). The buttons at the top switch the day; the newest day is chosen at first and the choice is remembered. Every title explains its measurement on mouse-over. The page asks the server again 5 minutes after each answer, or at once with **Refresh**; the header shows when the numbers were calculated and which village moment they describe. **Live page** goes back.
+
 The server only reads the run file. Its own request log is at http://127.0.0.1:5000/api/server-logs.
 
 ### measurements
@@ -219,7 +221,7 @@ main.py  ->  tick()  ->  for each agent: needs update -> decide -> step
 
 - **Prompt layout:** rules (same for everyone) → personality → summary → notebook → current situation. Cache breakpoints sit after the first parts, so only the situation is new input each turn.
 - **Asleep agents** are asked only once per simulated hour, and dead agents cost nothing.
-- **Web page:** `server.py` (Flask) answers `/api/state`, `/api/logs`, `/api/activity`, `/api/cost` and `/api/memory` for any saved tick (`?tick=N`). It gets everything from `sim/view.py`, a read-only layer that only SELECTs from the run file; `static/` holds the page (`index.html`, `style.css`, `app.js`).
+- **Web page:** `server.py` (Flask) answers `/api/state`, `/api/logs`, `/api/activity`, `/api/cost` and `/api/memory` for any saved tick (`?tick=N`). It gets everything from `sim/view.py`, a read-only layer that only SELECTs from the run file; `static/` holds the page (`index.html`, `style.css`, `app.js`). `/metrics` serves the measurements page (`metrics.html`, `metrics.css`, `metrics.js`), which draws everything from one `/api/metrics` answer and formats every number like Python, so each cell reads exactly as in the terminal.
 - **Measurements:** `/api/metrics` answers every measurement of the run (`metrics/collect.py`) as JSON, with when and in how many seconds it was calculated and the tick it describes. The server keeps the newest result in memory (never in the run file) and calculates it again only when the run has new ticks and the result is older than 5 minutes; `?refresh=1` skips the 5 minutes.
 - **Failures:** an unreadable answer is retried once with a note, then the rules brain decides. A permanent API error, or too many temporary ones, stops the run safely (`ModelUnavailable`); run again to continue.
 
@@ -234,9 +236,13 @@ python -m sim.db
 python -m sim.view
 python server.py --test
 python -m metrics.base
+python -m metrics.errors
+python -m metrics.personality
 python -m metrics.routines
 python -m metrics.relationships
 python -m metrics.memory
+python -m metrics.sample
+python -m metrics.collect
 python -m metrics --test
 ```
 

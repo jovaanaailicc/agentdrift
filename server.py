@@ -127,12 +127,13 @@ def _read(work):
 
 # --- /api/metrics: measurements kept in memory ---
 # collect() takes seconds on a 3-day run, so the newest result per run file is kept here (never in
-# the file) and calculated again only when the run has new ticks and the result is old enough.
+# the file) and calculated again only when the run has new ticks and the result is old enough, or
+# when the file now holds another run (deleted and made again under the same name): then always.
 # The debug reloader starts a new process when the code changes: the kept results are lost then.
 # The other routes never take these locks, so they keep answering while a calculation runs.
 METRICS_SECONDS = 300            # a stored result younger than this is sent again even if the run has new ticks
 
-_metrics: dict[str, dict] = {}                  # resolved run path -> {"result", "tick", "done"}, the newest only
+_metrics: dict[str, dict] = {}                  # resolved run path -> {"result", "run", "tick", "done"}, the newest only
 _metrics_locks: dict[str, threading.Lock] = {}  # resolved run path -> its own lock: one calculation at a time
 _metrics_guard = threading.Lock()               # guards the two dicts (held only to read or replace an entry)
 
@@ -169,28 +170,44 @@ def _refresh() -> bool:
     raise ApiError(400, f"refresh must be 0 or 1, got {text!r}")
 
 
-def _saved_steps(conn: sqlite3.Connection) -> int:
-    """The run's newest tick (cheap: no measurement). 404 if the file has no saved step yet."""
+def _run_id(conn: sqlite3.Connection) -> tuple[str, str]:
+    """What tells one run from another made later in the same file: its name and created_at."""
+    name, created_at = conn.execute("SELECT name, created_at FROM run_info").fetchone()
+    return name, created_at
+
+
+def _saved_steps(conn: sqlite3.Connection) -> tuple[int, tuple[str, str]]:
+    """The run's newest tick and _run_id (cheap: no measurement). 404 if the file has no saved step yet."""
     run = load_run(conn)
     if run is None or run.latest_tick == 0:
         raise ApiError(404, "no saved steps yet")
-    return run.latest_tick
+    return run.latest_tick, _run_id(conn)
 
 
-def _fresh_enough(entry: dict | None, latest: int, refresh: bool, now: float) -> bool:
-    """A stored result can be sent: the run has no newer tick, or (without refresh) it is young."""
-    return entry is not None and (latest <= entry["tick"]
-                                  or (not refresh and now - entry["done"] < METRICS_SECONDS))
+def _same_run(entry: dict | None, run_id: tuple[str, str], latest: int, asked_at: float) -> bool:
+    """The stored result is of the run now in the file: the same name and created_at, checked before
+    anything else. created_at has whole seconds only, so a file with fewer ticks than the result is
+    another run too, unless the result finished after this request arrived (a request that waited for
+    the lock read its tick before that result's calculation did)."""
+    return (entry is not None and entry["run"] == run_id
+            and (latest >= entry["tick"] or entry["done"] >= asked_at))
 
 
-def _calculate_metrics(path: str) -> dict:
-    """Every measurement of the run, with when and how fast it was calculated and the tick it describes.
-    One read-only connection for all of it. The tests replace this function."""
+def _fresh_enough(entry: dict, latest: int, refresh: bool, now: float) -> bool:
+    """A stored result of the same run can be sent: the run has no newer tick, or (without refresh)
+    the result is young."""
+    return latest <= entry["tick"] or (not refresh and now - entry["done"] < METRICS_SECONDS)
+
+
+def _calculate_metrics(path: str) -> tuple[dict, tuple[str, str]]:
+    """Every measurement of the run, with when and how fast it was calculated and the tick it describes,
+    and the _run_id it belongs to. One read-only connection for all of it. The tests replace this function."""
     conn = open_read_only(path)
     try:
         run = load_run(conn)
         if run is None or run.latest_tick == 0:
             raise ApiError(404, "no saved steps yet")
+        run_id = _run_id(conn)
         started = time.perf_counter()
         result = collect(conn, run)
         seconds = time.perf_counter() - started
@@ -202,7 +219,7 @@ def _calculate_metrics(path: str) -> dict:
         "seconds": round(seconds, 2),
         "tick": run.latest_tick,
         "sim_time": tick_time(run, run.latest_tick).strftime(TIME_FORMAT),
-    } | result
+    } | result, run_id
 
 
 # --- routes: @app.get("/url") makes Flask call the function for GET requests to that URL ---
@@ -210,6 +227,12 @@ def _calculate_metrics(path: str) -> dict:
 @app.get("/")
 def page():
     return app.send_static_file("index.html")
+
+
+@app.get("/metrics")
+def metrics_page():
+    """The measurements page; static/metrics.js fills it from /api/metrics."""
+    return app.send_static_file("metrics.html")
 
 
 @app.get("/api/state")
@@ -284,21 +307,23 @@ def api_memory():
 @app.get("/api/metrics")
 def api_metrics():
     """Every measurement of the run (metrics/collect.py), kept in memory: see METRICS_SECONDS.
-    ?refresh=1: calculate again if the run has new ticks, however young the stored result is."""
+    ?refresh=1: calculate again if the run has new ticks, however young the stored result is.
+    Another run in the same file (see _same_run) is always calculated, with or without refresh."""
     refresh = _refresh()                                   # 400 before anything is read
     path = str(Path(app.config["DB_PATH"]).resolve())      # the key
     asked_at = _metrics_clock()                            # before anything else: see "finished while it waited"
-    latest = _read(_saved_steps)                           # 404 without saved steps, 500 for a broken file
+    latest, run_id = _read(_saved_steps)                   # 404 without saved steps, 500 for a broken file
     entry = _stored_metrics(path)
-    if _fresh_enough(entry, latest, refresh, asked_at):
+    if _same_run(entry, run_id, latest, asked_at) and _fresh_enough(entry, latest, refresh, asked_at):
         return entry["result"]                             # no lock: nothing to wait for
     with _metrics_lock(path):                              # one calculation per file at a time
         entry = _stored_metrics(path)
-        if entry is not None and (entry["done"] >= asked_at
-                                  or _fresh_enough(entry, latest, refresh, _metrics_clock())):
+        if _same_run(entry, run_id, latest, asked_at) and (
+                entry["done"] >= asked_at or _fresh_enough(entry, latest, refresh, _metrics_clock())):
             return entry["result"]                         # finished while this request waited: fresh for it
-        result = _calculate_metrics(path)                  # if it raises, nothing is stored
-        _store_metrics(path, {"result": result, "tick": result["tick"], "done": _metrics_clock()})
+        result, result_run = _calculate_metrics(path)      # if it raises, nothing is stored
+        _store_metrics(path, {"result": result, "run": result_run, "tick": result["tick"],
+                              "done": _metrics_clock()})
         return result
 
 
@@ -374,7 +399,17 @@ def _tests() -> None:
         # /
         r = client.get("/")
         assert r.status_code == 200 and b"/static/app.js" in r.data   # the real page, with its script
+        assert b'href="/metrics"' in r.data           # the link to the measurements page
         r.close()                                     # send_static_file keeps index.html open until then
+
+        # /metrics: the measurements page, its script, the link back; its own files exist
+        r = client.get("/metrics")
+        assert r.status_code == 200 and b"/static/metrics.js" in r.data and b'href="/"' in r.data
+        r.close()
+        for name in ["metrics.css", "metrics.js"]:
+            r = client.get(f"/static/{name}")
+            assert r.status_code == 200, name
+            r.close()
 
         # /api/state
         r = client.get("/api/state")
@@ -637,6 +672,17 @@ def _metrics_tests(folder: Path) -> None:
         add_steps(writer, world, steps)
         writer.close()
 
+    def replace_run(path: Path, steps: int, created_at: str) -> None:
+        """Delete the file (with its -wal and -shm) and make a new run there; created_at set by hand,
+        because two runs made in the same second would get the same one."""
+        for old in [path, Path(f"{path}-wal"), Path(f"{path}-shm")]:
+            old.unlink(missing_ok=True)
+        writer = db.connect(str(path))
+        make_run(writer, name=path.stem, steps=steps)
+        with writer:
+            writer.execute("UPDATE run_info SET created_at = ?", (created_at,))
+        writer.close()
+
     def get(client, path: Path, query: str = ""):
         app.config["DB_PATH"] = str(path)
         return client.get("/api/metrics" + query)
@@ -686,6 +732,35 @@ def _metrics_tests(folder: Path) -> None:
         assert get(client, a).json["tick"] == 140 and len(calls) == 4         # A's stored result
         assert get(client, b).json == r.json and len(calls) == 4
         assert len(_metrics) == 2
+
+        # --- a file replaced by another run while the stored result is young: always calculated ---
+        use(counted)
+        replaced = folder / "metrics_r.db"
+        key = str(replaced.resolve())
+        OLD = "2026-12-17 09:00:00"
+        for i, (steps, query) in enumerate([(60, ""), (60, "?refresh=1"), (240, ""), (240, "?refresh=1"),
+                                            (120, ""), (120, "?refresh=1")]):
+            replace_run(replaced, 120, OLD)
+            now[0] += 1
+            assert get(client, replaced).json["tick"] == 120
+            stored = len(calls)
+            new = f"2026-12-17 10:00:{i:02d}"
+            replace_run(replaced, steps, new)               # shorter, longer, the same number of ticks
+            now[0] += 1                                     # young, and finished before this request
+            r = get(client, replaced, query)
+            assert r.status_code == 200 and r.json["tick"] == steps and len(calls) == stored + 1, (steps, query)
+            assert _metrics[key]["run"] == ("metrics_r", new) and r.json["run"]["name"] == "metrics_r"
+            assert get(client, replaced, query).json == r.json and len(calls) == stored + 1   # then stored again
+
+        # the same name and created_at (made in the same second) but fewer ticks: another run too
+        replace_run(replaced, 120, OLD)
+        now[0] += 1
+        assert get(client, replaced).json["tick"] == 120
+        stored = len(calls)
+        replace_run(replaced, 60, OLD)
+        now[0] += 1
+        r = get(client, replaced)
+        assert r.json["tick"] == 60 and len(calls) == stored + 1 and _metrics[key]["run"] == ("metrics_r", OLD)
 
         # --- the real collect(): the same as calling it directly; sim_time as saved ---
         conn = open_read_only(a)

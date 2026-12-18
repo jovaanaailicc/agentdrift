@@ -1,0 +1,183 @@
+/* agentdrift: the measurements page (/metrics).
+   The theme comes from style.css, loaded first by metrics.html: the colours and fonts (:root),
+   body, .box, .muted, and the header's look (#header, #run-name). This file only adds what this
+   page needs. It never uses #page: that is the live page's grid of exactly one window's height,
+   and this page is one long column that scrolls. */
+
+/* ---------- top: header, day switch, day notes ----------
+   position: sticky = it scrolls with the page until it reaches top: 0, then stays there,
+   so the day switch is always visible. It needs its own background, or the tables would show
+   through it while they scroll under it. */
+#top {
+    position: sticky;
+    top: 0;
+    z-index: 1;             /* drawn above the cards that scroll under it */
+    background: var(--bg);
+    padding: 12px 12px 8px;
+    border-bottom: 1px solid var(--border);
+}
+#live-link {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 15px;
+}
+#live-link:hover {
+    text-decoration: underline;
+}
+#calc {
+    margin-left: auto;      /* the time, the note and Refresh go to the right end */
+    font-family: var(--mono);
+    font-size: 15px;
+}
+#calc-note {
+    color: var(--muted);
+    font-size: 13px;
+}
+#calc-note.problem {        /* server not reachable, or an error answer */
+    color: var(--warn);
+}
+
+/* the day buttons: joined into one bar, like the Notes switch on the live page */
+#day-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+.day-button {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--muted);
+    font: inherit;          /* buttons don't take the page's font by themselves */
+    font-size: 13px;
+    padding: 4px 12px;
+    cursor: pointer;
+}
+.day-button:hover {
+    color: var(--text);
+}
+.day-button.active {
+    background: var(--panel-2);
+    border-color: var(--accent);
+    color: var(--text);
+}
+.day-button:disabled {      /* Refresh while a request runs */
+    opacity: 0.5;
+    cursor: default;
+}
+#day-notes {
+    margin-top: 6px;
+    font-size: 13px;
+    color: var(--muted);
+}
+#deaths {
+    color: var(--bad);
+}
+#deaths:empty,
+#day-range:empty {
+    display: none;
+}
+
+/* ---------- the sections and their cards ---------- */
+#content {
+    padding: 4px 12px 40px;
+}
+#message {
+    font-size: 15px;
+    margin: 24px 0;
+}
+.section h2 {
+    margin: 22px 0 10px;
+    padding-bottom: 4px;
+    font-size: 16px;
+    font-weight: 600;
+    border-bottom: 1px solid var(--border);
+}
+/* the cards of a section sit next to each other and wrap to the next row when the window is full;
+   align-items: flex-start = each card keeps its own height */
+.cards {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: flex-start;
+}
+.card {
+    width: max-content;     /* as wide as its table */
+    max-width: 100%;        /* but never wider than the window: then the card scrolls sideways */
+    overflow-x: auto;
+    padding: 10px 12px;
+}
+.card-title {
+    margin: 0 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+}
+[title] {                   /* everything with an explanation on mouse-over */
+    cursor: help;
+}
+.card-title[title] {
+    text-decoration: underline dotted var(--border);
+    text-underline-offset: 3px;
+}
+.card .error {
+    margin: 0;
+    color: var(--warn);
+    max-width: 50ch;
+    overflow-wrap: anywhere;
+}
+.legend {
+    margin: 6px 0 0;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+/* ---------- the tables ---------- */
+.metric-table {
+    border-collapse: collapse;
+    font-size: 13px;
+}
+.metric-table th {
+    font-weight: 500;
+    color: var(--muted);
+    background: var(--panel-2);
+    padding: 4px 8px;
+    text-align: right;
+    white-space: nowrap;
+}
+.metric-table th:first-child {
+    text-align: left;
+}
+.metric-table td {
+    padding: 3px 8px;
+    border-top: 1px solid var(--border);
+    text-align: right;      /* numbers line up on the right */
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;     /* every digit equally wide */
+    white-space: nowrap;
+}
+.metric-table td.name {     /* the agent (or pair, or token kind) */
+    text-align: left;
+    font-family: var(--sans);
+    font-weight: 500;
+}
+.metric-table tr.family td {
+    border-top: 2px solid var(--border);
+}
+.metric-table tr.family td.name {
+    color: var(--muted);
+}
+.metric-table td.no-data {
+    color: var(--muted);
+}
+/* the hourly letters: the terminal's text as it is, spaces kept */
+.metric-table th.letters,
+.metric-table td.letters {
+    text-align: left;
+    font-family: var(--mono);
+    white-space: pre;
+}
+.metric-table td.letters.no-data {
+    font-family: var(--sans);
+}

@@ -107,6 +107,15 @@ body {
     color: var(--muted);
     margin-right: 4px;
 }
+#metrics-link {             /* the link to the measurements page (/metrics), at the right end */
+    margin-left: auto;      /* in a flex row, "auto" takes all the free space: pushed to the right */
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 15px;
+}
+#metrics-link:hover {
+    text-decoration: underline;
+}
 
 .box {                      /* the common look of every framed area */
     background: var(--panel);

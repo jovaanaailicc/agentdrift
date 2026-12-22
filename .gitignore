@@ -5,3 +5,4 @@ runs/
 hello_bot.py
 *.png
 CLAUDE.md
+test_runs/

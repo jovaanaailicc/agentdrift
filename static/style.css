@@ -178,7 +178,8 @@ body {
     opacity: 0.8;
 }
 #map-svg .icon {
-    font-size: 1.1px;               /* emoji; "px" here are SVG units, i.e. tiles */
+    font-size: 1.4px;               /* emoji; "px" here are SVG units, i.e. tiles */
+    transform: translateY(-0.1px);  /* a little up, so it doesn't touch the place's name under it */
 }
 #map-svg .place-name {
     font-size: 0.38px;
@@ -677,6 +678,26 @@ body {
     flex-shrink: 0;
 }
 .note.not-seen           { opacity: 0.5; }   /* "all notes": not in the notebook, dimmed */
+
+/* ---------- narrow laptop window ----------
+   Three columns would leave almost no width for the logs (the map and the tabs have minimum widths),
+   so the tabs go under the state and the page scrolls. */
+@media (min-width: 801px) and (max-width: 1200px) {
+    #page {
+        grid-template-columns: var(--map-box) minmax(0, 1fr);
+        grid-template-rows: auto var(--map-box) auto auto auto;
+        grid-template-areas:
+            "header header"
+            "map    logs"
+            "state  state"
+            "right  right"
+            "status status";
+        height: auto;
+    }
+    #right {
+        height: 70vh;                       /* the tabs keep their own scroll */
+    }
+}
 
 /* ---------- phone (both pages share this file; what only /metrics needs is in metrics.css) ----------
    Used only when the window is at most 800 px wide, so the laptop layout never sees it. */

@@ -17,6 +17,12 @@
     <!-- ===== header: run, day, village time, tick, cost ===== -->
     <header id="header">
         <span id="run-name">agentdrift</span>
+        <!-- the run picker: runs.js fills the list from /api/runs every time it is opened -->
+        <div id="run-picker">
+            <button id="run-button" type="button" aria-expanded="false" aria-controls="run-list"
+                    title="Choose a run"><span id="run-label">run</span> <span aria-hidden="true">▾</span></button>
+            <ul id="run-list" class="hidden"></ul>
+        </div>
         <span class="field"><span class="label">day</span><span id="day">-</span></span>
         <span class="field"><span class="label">time</span><span id="time">-</span></span>
         <span class="field"><span class="label">tick</span><span id="tick">-</span></span>
@@ -181,6 +187,7 @@
 </div>
 
 <!-- at the end of <body>: every element above exists when app.js runs -->
+<script src="/static/runs.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

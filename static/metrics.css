@@ -527,19 +527,25 @@
 /* ---------- phone ----------
    The header's general phone look is in style.css; this file is loaded later, so it wins. */
 @media (max-width: 800px) {
-    /* the sticky top: about 140 px. Line 1: name, Refresh, Live page; line 2: the numbers;
+    /* the sticky top: about 140 px. Line 1: name, run picker, Refresh, Live page; line 2: the numbers;
        then the links and the days, each on one line that scrolls sideways */
     #top {
         padding: 6px 10px 0;
     }
     #header {
-        gap: 4px 12px;
+        gap: 4px 8px;
         padding: 0 0 2px;
         border-bottom: none;
     }
     #run-name {
-        flex: 1 1 calc(100% - 165px);       /* leaves room for the button and the link only */
-        font-size: 16px;
+        font-size: 14px;
+    }
+    #run-picker {
+        flex: 1 1 100px;                    /* what the name, Refresh and the link leave */
+    }
+    #run-button {
+        padding: 4px 8px;
+        font-size: 13px;
     }
     #refresh,
     #live-link {
@@ -638,6 +644,7 @@
 
     /* hourly activity (the only card with .hours): its rows scroll sideways, the names stay */
     .card:has(.hours) .rows {
+        isolation: isolate;                 /* the names' z-index counts only in here, not over #top */
         overflow-x: auto;
         padding-bottom: 6px;
     }

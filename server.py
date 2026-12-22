@@ -1,8 +1,10 @@
 """The web server for the page: python server.py [runs/run3.db]
 
-Without a path it shows the newest runs/runN.db. It only reads: every request opens the file
-read-only, and the simulation (python main.py) can keep writing to it at the same time (WAL).
-/api/metrics (metrics/collect.py) is slow, so its newest result per file is kept in memory.
+Without a path it shows the newest runs/runN.db, looked up at every request, so a run started later
+appears by itself. ?run=run3.db on any page or /api/ route shows another run from GET /api/runs.
+It only reads: every request opens the file read-only, and the simulation (python main.py) can keep
+writing to it at the same time (WAL).
+/api/metrics (metrics/collect.py) is slow, so its newest result is kept in memory for a few files.
 Tests: python server.py --test
 """
 import re
@@ -21,11 +23,13 @@ from metrics.base import load_run, tick_time
 from metrics.collect import collect
 from sim import settings, view
 from sim.clock import TIME_FORMAT
-from sim.runfile import newest_run, open_read_only   # opening the database (shared with metrics/)
+from sim.runfile import newest_run, open_read_only, run_files   # finding and opening run files
 
 # Flask(__name__): the app looks for its "static" folder next to this file, wherever it's started from
 app = Flask(__name__)
 app.json.sort_keys = False        # keep the keys in view.py's order (Flask sorts them by default)
+app.config["RUNS_DIR"] = settings.RUNS_DIR
+app.config["DB_PATH"] = None      # the command-line file; None = the newest run in RUNS_DIR
 
 LIMIT_MAX = 1000
 SERVER_LOG_LINES = 1000     # /api/server-logs keeps this many of the newest lines
@@ -116,9 +120,37 @@ def _tick(conn: sqlite3.Connection, asked: int | None) -> int:
     return asked
 
 
+# --- which run file a request reads ---
+
+def _run_files() -> tuple[dict[str, Path], str | None]:
+    """The files that may be opened, {name: path}, and the name shown without ?run: the command-line
+    file, else the newest run (None if there is no run at all)."""
+    fixed = app.config["DB_PATH"]
+    files = run_files(app.config["RUNS_DIR"], fixed)
+    if fixed is None:
+        return files, next(iter(files), None)           # the first key: the newest
+    fixed = Path(fixed).resolve()
+    return files, next(name for name, path in files.items() if path.resolve() == fixed)
+
+
+def _run_file() -> tuple[str, Path]:
+    """This request's run file, (name, path). ?run= is only looked up among the allowed names, never
+    made into a path, so ../ or a full path is just an unknown name: 404. Kept in `g`, so one request
+    never sees two different runs."""
+    if "run_file" not in g:
+        files, default = _run_files()
+        name = request.args.get("run", default)
+        if name is None:
+            raise ApiError(404, "no run file found")
+        if name not in files or not files[name].is_file():      # not is_file: deleted meanwhile
+            raise ApiError(404, f"no such run: {name!r}")
+        g.run_file = name, files[name]
+    return g.run_file
+
+
 def _read(work):
-    """Open the run file, call work(conn), always close it again: one connection per request."""
-    conn = open_read_only(app.config["DB_PATH"])
+    """Open the request's run file, call work(conn), always close it again: one connection per request."""
+    conn = open_read_only(_run_file()[1])
     try:
         return work(conn)
     finally:
@@ -132,8 +164,9 @@ def _read(work):
 # The debug reloader starts a new process when the code changes: the kept results are lost then.
 # The other routes never take these locks, so they keep answering while a calculation runs.
 METRICS_SECONDS = 300            # a stored result younger than this is sent again even if the run has new ticks
+METRICS_KEPT = 3                 # results of at most this many run files; the one unused for longest goes first
 
-_metrics: dict[str, dict] = {}                  # resolved run path -> {"result", "run", "tick", "done"}, the newest only
+_metrics: dict[str, dict] = {}                  # resolved run path -> {"result", "run", "tick", "done"}, last used last
 _metrics_locks: dict[str, threading.Lock] = {}  # resolved run path -> its own lock: one calculation at a time
 _metrics_guard = threading.Lock()               # guards the two dicts (held only to read or replace an entry)
 
@@ -150,14 +183,23 @@ def _metrics_lock(key: str) -> threading.Lock:
 
 
 def _stored_metrics(key: str) -> dict | None:
+    """The file's entry, or None. Asking counts as using it: it moves to the end of the dict (a dict
+    keeps the order its keys were added in)."""
     with _metrics_guard:
-        return _metrics.get(key)
+        entry = _metrics.pop(key, None)
+        if entry is not None:
+            _metrics[key] = entry
+        return entry
 
 
 def _store_metrics(key: str, entry: dict) -> None:
-    """Replace the file's entry with a new one; an entry is never changed after it is stored."""
+    """Replace the file's entry with a new one; an entry is never changed after it is stored.
+    Then drop the entries unused for longest, until METRICS_KEPT are left."""
     with _metrics_guard:
+        _metrics.pop(key, None)
         _metrics[key] = entry
+        while len(_metrics) > METRICS_KEPT:
+            del _metrics[next(iter(_metrics))]          # the first key
 
 
 def _refresh() -> bool:
@@ -235,6 +277,32 @@ def metrics_page():
     return app.send_static_file("metrics.html")
 
 
+@app.get("/api/runs")
+def api_runs():
+    """The runs the picker offers, newest first. A file that can't be read, or has nothing saved yet,
+    stays in the list with an "error" and None for the rest, so one bad file never hides the others."""
+    files, default = _run_files()
+    now = datetime.now()
+    runs = []
+    for name, path in files.items():
+        found, error = None, None
+        try:
+            conn = open_read_only(path)
+            try:
+                found = view.overview(conn, now)
+            finally:
+                conn.close()
+            if found is None:
+                error = "no tick saved yet"
+        except Exception as problem:                    # not a database, a very old file, deleted, ...
+            error = str(problem)
+        if found is None:
+            found = dict.fromkeys(["name", "brain", "first_time", "last_time", "day", "tick",
+                                   "finished", "cost_usd"])      # every key with None
+        runs.append({"file": name, **found, "error": error})
+    return {"default": default, "automatic": app.config["DB_PATH"] is None, "runs": runs}
+
+
 @app.get("/api/state")
 def api_state():
     asked = _whole_number("tick", None)
@@ -243,7 +311,7 @@ def api_state():
         state = view.state_at(conn, _tick(conn, asked))
         state["status"] = view.run_status(conn, datetime.now())    # always about the newest tick
         run = conn.execute("SELECT name, brain FROM run_info").fetchone()
-        state["run"] = {"file": Path(app.config["DB_PATH"]).name,  # which run the page is showing
+        state["run"] = {"file": _run_file()[0],                    # which run the page is showing
                         "name": run["name"], "brain": run["brain"]}
         return state
     return _read(work)
@@ -320,7 +388,7 @@ def api_metrics():
     ?refresh=1: calculate again if the run has new ticks, however young the stored result is.
     Another run in the same file (see _same_run) is always calculated, with or without refresh."""
     refresh = _refresh()                                   # 400 before anything is read
-    path = str(Path(app.config["DB_PATH"]).resolve())      # the key
+    path = str(_run_file()[1].resolve())                   # the key; 404 for an unknown run
     asked_at = _metrics_clock()                            # before anything else: see "finished while it waited"
     latest, run_id = _read(_saved_steps)                   # 404 without saved steps, 500 for a broken file
     entry = _stored_metrics(path)
@@ -403,6 +471,7 @@ def _tests() -> None:
                 "VALUES (?, ?, 'decide', '', '', 100, 0, 1000, 10, ?)",
                 [(0, "Ana", 0.25), (0, "Ben", 0.5)])
         writer.close()
+        app.config["RUNS_DIR"] = str(folder / "no_runs")     # never the real runs/
         app.config["DB_PATH"] = str(path)
         client = app.test_client()                    # fake requests, no real server or port
 
@@ -659,6 +728,7 @@ def _tests() -> None:
         assert len(lines) == SERVER_LOG_LINES and lines[-1].endswith(f"filler {SERVER_LOG_LINES + 4}")
 
         _metrics_tests(folder)
+        _run_tests(folder)
 
     # --- importing the server (and metrics/) doesn't load the API client ---
     check = ("import server, sys; bad = {'anthropic', 'sim.llm'} & set(sys.modules); "
@@ -918,11 +988,190 @@ def _metrics_tests(folder: Path) -> None:
     print("all metrics route tests passed")
 
 
+def _run_tests(folder: Path) -> None:
+    """Choosing a run: /api/runs, ?run= on every route, and how many results /api/metrics keeps."""
+    from urllib.parse import quote
+    from sim import db
+    from sim.clock import SECONDS_PER_DAY
+    from sim.world import create_world
+    from metrics.sample import make_run
+
+    runs = folder / "runs"
+    backup = folder / "backup"
+    runs.mkdir()
+    backup.mkdir()
+    app.config["RUNS_DIR"] = str(runs)
+    app.config["DB_PATH"] = None                             # as without a command-line file
+    client = app.test_client()
+    ROUTES = ["/api/state", "/api/logs", "/api/activity", "/api/cost", "/api/errors",
+              "/api/memory?agent=Ana", "/api/metrics"]
+
+    def run_file(path: Path, steps: int, brain: str = "ai") -> Path:
+        writer = db.connect(str(path))
+        make_run(writer, start="2026-12-16 08:00:00", name=path.stem, steps=steps, brain=brain)
+        writer.close()
+        return path
+
+    def get(url: str, run: str | None = None):
+        if run is not None:
+            url += ("&" if "?" in url else "?") + "run=" + quote(run, safe="")
+        return client.get(url)
+
+    def listed() -> list[str]:
+        return [run["file"] for run in get("/api/runs").json["runs"]]
+
+    # --- no run at all ---
+    r = get("/api/runs")
+    assert r.status_code == 200 and r.json == {"default": None, "automatic": True, "runs": []}, r.json
+    for url in ROUTES:
+        r = get(url)
+        assert r.status_code == 404 and r.json == {"error": "no run file found"}, (url, r.json)
+
+    # --- one run, unfinished ---
+    run9 = run_file(runs / "run9.db", 5)
+    writer = db.connect(str(run9))
+    with writer:
+        writer.execute("INSERT INTO llm_calls (tick, agent, purpose, prompt, system_prompt, input_tokens, "
+                       "cache_write_tokens, cache_read_tokens, output_tokens, cost_usd) "
+                       "VALUES (0, 'Ana', 'decide', '', '', 100, 0, 1000, 10, 0.25)")
+    writer.close()
+    r = get("/api/runs")
+    assert r.json == {"default": "run9.db", "automatic": True, "runs": [{
+        "file": "run9.db", "name": "run9", "brain": "ai", "first_time": "2026-12-16 08:00:00",
+        "last_time": "2026-12-16 08:02:30", "day": 1, "tick": 5, "finished": False, "cost_usd": 0.25,
+        "error": None}]}, r.json
+
+    # --- several: by number (run10 before run9), a finished one, other files left out ---
+    run_file(runs / "run10.db", 7, brain="rules")
+    writer = db.connect(str(runs / "run2.db"))
+    world = create_world()
+    db.start_run(writer, world, name="run2", brain="rules")
+    world.clock.ticks = settings.SIM_DAYS * SECONDS_PER_DAY // settings.TICK_SECONDS
+    db.save_tick(writer, world, [], [])
+    writer.close()
+    run_file(runs / "run_test.db", 2)
+    (runs / "notes.txt").write_text("not a run")
+    r = get("/api/runs")
+    assert [(run["file"], run["brain"], run["finished"]) for run in r.json["runs"]] == [
+        ("run10.db", "rules", False), ("run9.db", "ai", False), ("run2.db", "rules", True)], r.json
+    assert r.json["default"] == "run10.db" and r.json["runs"][2]["tick"] == world.clock.ticks
+
+    # --- every route: ?run= gives that file's data; without it, the newest run's ---
+    for url in ROUTES:
+        for run, tick in [("run9.db", 5), ("run10.db", 7), (None, 7)]:
+            r = get(url, run)
+            assert r.status_code == 200 and r.json["tick"] == tick, (url, run, r.json)
+    assert get("/api/state", "run9.db").json["run"] == {"file": "run9.db", "name": "run9", "brain": "ai"}
+    assert get("/api/state", "run10.db").json["run"]["file"] == "run10.db"
+    assert get("/api/state").json["run"]["file"] == "run10.db"
+    assert get("/api/cost", "run9.db").json["run"] == 0.25 and get("/api/cost", "run10.db").json["run"] == 0.0
+    assert get("/api/state?tick=6", "run10.db").json["tick"] == 6          # together with ?tick
+    assert get("/api/state?tick=6", "run9.db").status_code == 404          # run9 has only 5
+
+    # --- names that aren't in the list: 404, also when such a file exists; the pages still load ---
+    outside = run_file(backup / "run9.db", 3)
+    for bad in ["", "run99.db", "run9", "run_test.db", "notes.txt", "run9.db/", "./run9.db",
+                "../backup/run9.db", "..\\backup\\run9.db", "../runs/run9.db", str(outside),
+                str(run9), run9.as_posix(), run9.as_uri(), "run9.db\0"]:
+        for url in ROUTES:
+            r = get(url, bad)
+            assert r.status_code == 404 and list(r.json) == ["error"], (url, bad, r.status_code, r.json)
+        for page_url in ["/", "/metrics"]:
+            r = get(page_url, bad)
+            assert r.status_code == 200, (page_url, bad)
+            r.close()                                       # as in _tests: closes the html file
+    for script in ["/", "/metrics"]:                        # both pages load the picker
+        r = get(script)
+        assert b"/static/runs.js" in r.data and b'id="run-list"' in r.data, script
+        r.close()
+    r = get("/static/runs.js")
+    assert r.status_code == 200
+    r.close()
+
+    # --- a run made while the server runs: listed, and shown without ?run ---
+    run_file(runs / "run11.db", 4)
+    assert listed() == ["run11.db", "run10.db", "run9.db", "run2.db"]
+    assert get("/api/state").json["run"]["file"] == "run11.db" and get("/api/state").json["tick"] == 4
+    assert get("/api/state", "run9.db").json["tick"] == 5                  # a chosen run stays
+
+    # --- a command-line file: the default whatever is newer; listed once ---
+    app.config["DB_PATH"] = str(run9)
+    r = get("/api/runs")
+    assert r.json["default"] == "run9.db" and r.json["automatic"] is False
+    assert listed() == ["run11.db", "run10.db", "run9.db", "run2.db"]
+    assert get("/api/state").json["tick"] == 5 and get("/api/state", "run11.db").json["tick"] == 4
+
+    # one from another folder with the same name: both can be chosen
+    app.config["DB_PATH"] = str(outside)
+    assert listed() == ["backup/run9.db", "run11.db", "run10.db", "run9.db", "run2.db"]
+    assert get("/api/state").json["tick"] == 3 and get("/api/state").json["run"]["file"] == "backup/run9.db"
+    assert get("/api/state", "backup/run9.db").json["tick"] == 3
+    assert get("/api/state", "run9.db").json["tick"] == 5
+
+    # deleted while the server runs
+    app.config["DB_PATH"] = str(folder / "gone.db")
+    r = get("/api/state")
+    assert r.status_code == 404 and list(r.json) == ["error"] and not (folder / "gone.db").exists()
+    app.config["DB_PATH"] = None
+
+    # --- /api/metrics keeps at most METRICS_KEPT results; the one unused for longest goes first ---
+    real_calculate = _calculate_metrics
+    calls: list[str] = []
+
+    def counted(path: str):
+        calls.append(Path(path).name)
+        return real_calculate(path)
+
+    def kept() -> list[str]:
+        return [Path(key).name for key in _metrics]
+
+    run_file(runs / "run8.db", 6)
+    with _metrics_guard:
+        _metrics.clear()
+    globals()["_calculate_metrics"] = counted
+    try:
+        for name in ["run8.db", "run9.db", "run10.db"]:
+            assert get("/api/metrics", name).status_code == 200
+        assert get("/api/metrics", "run8.db").json["tick"] == 6            # used again: not the oldest now
+        assert calls == ["run8.db", "run9.db", "run10.db"] and kept() == ["run9.db", "run10.db", "run8.db"]
+        assert get("/api/metrics", "run11.db").json["tick"] == 4
+        assert METRICS_KEPT == 3 and kept() == ["run10.db", "run8.db", "run11.db"]    # run9 dropped
+        get("/api/metrics", "run8.db")
+        assert len(calls) == 4                                             # still kept
+        assert get("/api/metrics", "run9.db").json["tick"] == 5 and len(calls) == 5   # calculated again
+        for name in ["run10.db", "run11.db", "run8.db", "run9.db"] * 2:
+            get("/api/metrics", name)
+            assert len(_metrics) <= METRICS_KEPT
+    finally:
+        globals()["_calculate_metrics"] = real_calculate
+        with _metrics_guard:
+            _metrics.clear()
+            _metrics_locks.clear()
+
+    # --- broken files stay in the list with an error; the others are still there; nothing is written ---
+    before = run9.read_bytes()
+    (runs / "run12.db").write_text("not a database " * 100)
+    (runs / "run13.db").touch()                                            # no tables at all
+    db.connect(str(runs / "run14.db")).close()                             # tables, nothing saved
+    r = get("/api/runs")
+    assert r.status_code == 200, r.json
+    found = {run["file"]: run for run in r.json["runs"]}
+    assert list(found) == [f"run{n}.db" for n in [14, 13, 12, 11, 10, 9, 8, 2]]
+    assert found["run14.db"]["error"] == "no tick saved yet"
+    assert found["run13.db"]["error"] and found["run12.db"]["error"] and found["run12.db"]["tick"] is None
+    assert found["run9.db"]["error"] is None and list(found["run9.db"]) == list(found["run12.db"])
+    assert (runs / "run13.db").stat().st_size == 0 and run9.read_bytes() == before
+    print("all run picker tests passed")
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--test"]:
         _tests()
     else:
-        app.config["DB_PATH"] = str(choose_file(sys.argv[1:]))
-        print("Reading", Path(app.config["DB_PATH"]).resolve())
-        server_log(f"server started, reading {Path(app.config['DB_PATH']).resolve()}")
+        path = choose_file(sys.argv[1:])                # exits if there is nothing to show
+        if sys.argv[1:]:
+            app.config["DB_PATH"] = str(path)           # else None: the newest run, at every request
+        note = "" if sys.argv[1:] else " (the newest run; a newer one is shown as soon as it exists)"
+        print(f"Reading {path.resolve()}{note}")
+        server_log(f"server started, reading {path.resolve()}{note}")
         app.run(host="0.0.0.0", port=5000, debug=False)

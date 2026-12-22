@@ -159,6 +159,30 @@ def run_status(conn: sqlite3.Connection, now: datetime) -> dict | None:
     }
 
 
+# --- the run picker ---
+
+def overview(conn: sqlite3.Connection, now: datetime) -> dict | None:
+    """One line of the run picker, from a few cheap queries; None if nothing is saved yet.
+    day is the village day of the newest tick, as in the live page's header (it changes at midnight)."""
+    status = run_status(conn, now)
+    if status is None:
+        return None
+    tick = status["latest_tick"]
+    run = conn.execute("SELECT name, brain FROM run_info").fetchone()
+    first = conn.execute("SELECT sim_time FROM world_state ORDER BY tick LIMIT 1").fetchone()
+    last = conn.execute("SELECT sim_time, day FROM world_state WHERE tick = ?", (tick,)).fetchone()
+    return {
+        "name": run["name"],
+        "brain": run["brain"],
+        "first_time": first["sim_time"],
+        "last_time": last["sim_time"],
+        "day": last["day"],
+        "tick": tick,
+        "finished": status["status"] == "finished",
+        "cost_usd": _cost_until(conn, tick),
+    }
+
+
 # --- village hours: shared by the Logs and the Cost tab ---
 
 def _hours(conn: sqlite3.Connection, tick: int) -> list[dict]:

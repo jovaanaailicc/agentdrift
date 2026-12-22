@@ -2,6 +2,8 @@
 // Every POLL_MS it asks the server for the newest state, then for the logs and for the open tab
 // (Activity, Cost, Errors or Notes) AT THE SAME TICK, and redraws everything. drawMap(state) and the other draw
 // functions only take data, so step 8's replay slider can call them with an older tick.
+// Which run: runs.js, loaded first (RUN, withRun, showRun). The state is asked for the run in the page's
+// address; everything after it for the run that state came from, so one round never mixes two runs.
 
 "use strict";   // stricter JavaScript: a typo in a variable name is an error instead of a new global
 
@@ -169,7 +171,7 @@ function doingOf(agent) {
 
 function drawHeader(state) {
     const run = state.run;
-    byId("run-name").textContent = `agentdrift · ${run.file.replace(/\.db$/, "")} · ${run.brain}`;
+    showRun(run.file, run.brain);                   // the run picker's button (runs.js)
     byId("day").textContent = state.day;
     byId("time").textContent = clockOf(state.sim_time);
     byId("tick").textContent = state.tick;
@@ -490,12 +492,12 @@ function drawActivity(entries) {
     }
 }
 
-// Ask for the activity at `tick` with the chosen filter. Called by poll() and when the filter changes.
-async function loadActivity(tick) {
+// Ask for the activity at the state's tick with the chosen filter. Called by poll() and when the filter changes.
+async function loadActivity(state) {
     const request = ++activityRequest;              // this request's number
     const agent = byId("agent-filter").value;       // "" = everyone
-    const query = `tick=${tick}&limit=${ACTIVITY_LIMIT}` + (agent ? `&agent=${encodeURIComponent(agent)}` : "");
-    const answer = await getJson(`/api/activity?${query}`);
+    const query = `tick=${state.tick}&limit=${ACTIVITY_LIMIT}` + (agent ? `&agent=${encodeURIComponent(agent)}` : "");
+    const answer = await getJson(withRun(`/api/activity?${query}`, state.run.file));
     if (request !== activityRequest) return;        // a newer request was sent meanwhile: drop this answer
     if (answer.ok) drawActivity(answer.body.entries);
 }
@@ -529,7 +531,7 @@ function costRow(first, calls, usd, className = "") {
 // Ask for the costs at the state's tick (the SAME tick as everything else) and draw them.
 async function loadCost(state) {
     const request = ++costRequest;
-    const answer = await getJson(`/api/cost?tick=${state.tick}`);
+    const answer = await getJson(withRun(`/api/cost?tick=${state.tick}`, state.run.file));
     if (request !== costRequest) return;            // a newer request was sent meanwhile
     if (!answer.ok) {
         byId("cost-message").textContent = `server: ${answer.body.error}`;
@@ -673,7 +675,7 @@ const ERROR_COLUMNS = [
 // Ask for the error counters at the state's tick (the SAME tick as everything else) and draw them.
 async function loadErrors(state) {
     const request = ++errorsRequest;
-    const answer = await getJson(`/api/errors?tick=${state.tick}`);
+    const answer = await getJson(withRun(`/api/errors?tick=${state.tick}`, state.run.file));
     if (request !== errorsRequest) return;          // a newer request was sent meanwhile
     if (!answer.ok) {
         byId("errors-message").textContent = `server: ${answer.body.error}`;
@@ -744,7 +746,7 @@ async function loadNotes(state) {
     const mode = notesMode;                         // the choice this request is for
     const request = ++notesRequest;
     const query = `agent=${encodeURIComponent(agent)}&tick=${state.tick}&limit=${NOTES_LIMIT}`;
-    const answer = await getJson(`/api/memory?${query}`);
+    const answer = await getJson(withRun(`/api/memory?${query}`, state.run.file));
     if (request !== notesRequest) return;           // a newer choice (or round) was sent meanwhile: drop this
     if (!answer.ok) {
         byId("notes-caption").textContent = `server: ${answer.body.error}`;
@@ -872,7 +874,7 @@ function showTab(name) {
     }
     if (lastState === null) return;                 // nothing to load yet: the first round will
     // fresh at once, not only at the next round
-    if (name === "activity") loadActivity(lastState.tick);
+    if (name === "activity") loadActivity(lastState);
     else if (name === "cost") loadCost(lastState);
     else if (name === "errors") loadErrors(lastState);
     else loadNotes(lastState);
@@ -887,7 +889,7 @@ function isOpen(name) {
 async function refresh() {
     let answer;
     try {
-        answer = await getJson("/api/state");
+        answer = await getJson(withRun("/api/state"));
     } catch {                                       // no answer at all: server.py isn't running
         const shown = lastState ? ` · showing tick ${lastState.tick}` : "";
         setStatus("offline", `server not reachable${shown}`);
@@ -901,6 +903,12 @@ async function refresh() {
     }
 
     const state = answer.body;
+    // without ?run the server shows the newest run: when a new one has started, begin again with a
+    // clean page (nothing of the old run is left in the tabs, the filter or the cost warning)
+    if (lastState !== null && lastState.run.file !== state.run.file) {
+        location.reload();
+        return;
+    }
     lastState = state;
     drawHeader(state);
     drawVillage(state);
@@ -910,14 +918,14 @@ async function refresh() {
     fillAgentFilter(state);
 
     // the lists at the SAME tick as the state, so every part of the page shows one moment
-    const logs = await getJson(`/api/logs?tick=${state.tick}`);
+    const logs = await getJson(withRun(`/api/logs?tick=${state.tick}`, state.run.file));
     if (logs.ok) {
         lastLogEntries = logs.body.entries;
         drawLogs(logs.body.entries);
         drawWarnings(state, logs.body.entries);
         drawStatus(state, logs.body.entries);       // again, with this round's stop reason
     }
-    if (isOpen("activity")) await loadActivity(state.tick);
+    if (isOpen("activity")) await loadActivity(state);
     if (isOpen("cost")) await loadCost(state);
     if (isOpen("errors")) await loadErrors(state);
     if (isOpen("notes")) await loadNotes(state);
@@ -947,7 +955,7 @@ for (const button of document.querySelectorAll(".switch-option")) {
     button.addEventListener("click", () => setNotesMode(button.dataset.mode));
 }
 byId("agent-filter").addEventListener("change", () => {
-    if (lastState !== null) loadActivity(lastState.tick);
+    if (lastState !== null) loadActivity(lastState);
 });
 
 poll();

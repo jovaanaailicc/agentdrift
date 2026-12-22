@@ -99,6 +99,64 @@ body {
     font-weight: 700;
     margin-right: 8px;
 }
+/* the run picker (runs.js): a button, and under it a list of links on top of the page */
+#run-picker {
+    position: relative;     /* the list (absolute, below) is placed under this box */
+    min-width: 0;
+}
+#run-button {
+    max-width: 100%;
+    padding: 3px 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font: inherit;
+    font-size: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;            /* a very long name ends in … */
+    cursor: pointer;
+}
+#run-button:hover,
+#run-button[aria-expanded="true"] {     /* while the list is open */
+    border-color: var(--accent);
+}
+#run-list {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 10;                        /* above everything else on the page */
+    max-height: 60vh;
+    overflow-y: auto;
+    margin: 0;
+    padding: 4px 0;
+    list-style: none;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+    font-size: 14px;
+    white-space: nowrap;
+}
+#run-list a,
+#run-list span {
+    display: block;
+    padding: 7px 14px;
+    color: var(--text);
+    text-decoration: none;
+}
+#run-list span {                        /* loading, an error, a file that can't be shown */
+    color: var(--muted);
+}
+#run-list a:hover,
+#run-list a:focus-visible {
+    background: var(--panel-2);
+}
+#run-list a[aria-current="true"] {      /* the one shown now */
+    color: var(--accent);
+}
+
 #header .field {
     font-family: var(--mono);
     font-size: 18px;
@@ -718,16 +776,30 @@ body {
         padding: 8px;
     }
 
-    /* header: the name and the link on the first line, the numbers under them */
+    /* header: the name, the run picker and the link on the first line, the numbers under them */
     #header {
+        position: relative;                 /* the picker's list is as wide as the header */
         flex-wrap: wrap;
         gap: 4px 12px;
         padding: 2px 4px 6px;
     }
     #run-name {
-        flex: 1 1 calc(100% - 80px);        /* so wide that only the link fits next to it */
         margin-right: 0;
         font-size: 18px;
+    }
+    #run-picker {
+        position: static;                   /* so the list is placed under #header instead */
+        flex: 1 1 calc(100% - 195px);       /* so wide that only the name and the link fit next to it */
+    }
+    #run-button {
+        font-size: 14px;
+    }
+    #run-list {
+        right: 0;
+        white-space: normal;
+    }
+    #run-list a {
+        padding: 12px 14px;                 /* about 44 px tall, for a finger */
     }
     #header .field {
         order: 1;                           /* after the link, which has order 0 */

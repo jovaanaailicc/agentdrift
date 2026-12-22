@@ -1,6 +1,7 @@
 // agentdrift measurements page (/metrics): every measurement of the run, one analysis day at a time.
 // It asks /api/metrics once (all days come in one answer), keeps the answer in `current`, and draws
 // everything from it and the chosen day (redraw). Switching the day asks the server nothing.
+// Which run: runs.js, loaded first (RUN, withRun, showRun).
 //
 // The order of this file: settings, helpers, numbers formatted like Python, the terminal's texts, the
 // details, the explanations; then what you see: building blocks (card, makeRows, numberCard), one
@@ -1370,7 +1371,7 @@ function showLink(links, link) {
 
 function drawTitle(data) {
     const text = `agentdrift · ${data.run.name} · ${data.run.brain}`;
-    byId("run-name").textContent = text;
+    showRun(RUN ?? data.run.name, data.run.brain);  // the run picker's button (runs.js)
     document.title = `${text} · metrics`;
 }
 
@@ -1474,13 +1475,22 @@ function showMessage(text) {
 // localStorage keeps text in the browser for this site, also after a reload. Stored per run:
 // "newest" (follow the newest day, also one that appears later) or a day number.
 
-function storageKey(data) {
-    return `agentdrift.metrics.day.${data.run.name}`;
+function storageKey(runName) {
+    return `agentdrift.metrics.day.${runName}`;
+}
+
+// Choosing a run in the picker starts at its newest day: forget the day remembered for it.
+function forgetDay(runName) {
+    delete memoryChoice[runName];
+    try {
+        localStorage.removeItem(storageKey(runName));
+    } catch {                                       // localStorage can be switched off
+    }
 }
 
 function readChoice(data) {
     try {
-        const stored = localStorage.getItem(storageKey(data));
+        const stored = localStorage.getItem(storageKey(data.run.name));
         if (stored !== null) return stored;
     } catch {                                       // localStorage can be switched off
     }
@@ -1501,7 +1511,7 @@ function chooseDay(data, i) {
     const value = i === data.days.length - 1 ? "newest" : String(data.days[i].day);
     memoryChoice[data.run.name] = value;
     try {
-        localStorage.setItem(storageKey(data), value);
+        localStorage.setItem(storageKey(data.run.name), value);
     } catch {
     }
     redraw();
@@ -1524,7 +1534,7 @@ async function load(refresh) {
     try {
         let answer;
         try {
-            answer = await getJson("/api/metrics" + (refresh ? "?refresh=1" : ""), controller.signal);
+            answer = await getJson(withRun("/api/metrics" + (refresh ? "?refresh=1" : "")), controller.signal);
         } catch {                                   // no answer at all, or no answer in time
             problem = "server not reachable" + shown;
             if (current === null) showMessage("server not reachable");
@@ -1552,6 +1562,13 @@ async function load(refresh) {
 // ================= start =================
 
 byId("refresh").addEventListener("click", () => load(true));
+// "auxclick": the middle mouse button, which opens the link in a new tab (button 2 is the right one)
+for (const kind of ["click", "auxclick"]) {
+    byId("run-list").addEventListener(kind, (event) => {
+        const link = event.target.closest("a");     // null: a line that can't be clicked
+        if (link !== null && event.button !== 2) forgetDay(link.dataset.name);
+    });
+}
 window.addEventListener("scroll", markSection, {passive: true});     // passive: never blocks the scrolling
 drawLinks();
 load(false);

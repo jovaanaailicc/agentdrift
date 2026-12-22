@@ -19,6 +19,12 @@
 <div id="top">
     <header id="header">
         <span id="run-name">agentdrift</span>
+        <!-- the run picker: runs.js fills the list from /api/runs every time it is opened -->
+        <div id="run-picker">
+            <button id="run-button" type="button" aria-expanded="false" aria-controls="run-list"
+                    title="Choose a run"><span id="run-label">run</span> <span aria-hidden="true">▾</span></button>
+            <ul id="run-list" class="hidden"></ul>
+        </div>
         <span id="calc"></span>
         <span id="calc-note"></span>
         <button id="refresh" class="button">Refresh</button>
@@ -42,6 +48,7 @@
 </main>
 
 <!-- at the end of <body>: every element above exists when metrics.js runs -->
+<script src="/static/runs.js"></script>
 <script src="/static/metrics.js"></script>
 </body>
 </html>

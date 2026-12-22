@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+    <!-- agentdrift's tab icon: one house, drifting over three days (faint = day 1, bright = day 3).
+         Colours from style.css: bg, accent, warn (the lit door). -->
+    <rect width="32" height="32" rx="7" fill="#14161a"/>
+    <path d="M3 13 L11 5 L19 13 V22 H3 Z" fill="#2b4061"/>
+    <path d="M7 16 L15 8 L23 16 V25 H7 Z" fill="#416799"/>
+    <path d="M11 19 L20 10 L29 19 V28 H11 Z" fill="#6aa6ff" stroke="#14161a" stroke-width="1.5" stroke-linejoin="round"/>
+    <rect x="17.5" y="20.5" width="5" height="7" fill="#e0b453"/>
+</svg>

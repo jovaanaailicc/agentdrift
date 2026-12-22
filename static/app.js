@@ -406,15 +406,26 @@ function atBottom(panel) {
     return panel.scrollHeight - panel.scrollTop - panel.clientHeight < 30;
 }
 
+// The time of an hour line as a range, because it counts the calls of that whole hour: "08:00–09:00".
+// The newest hour is always still in progress (view.py adds the next line at the tick where it ends): "09:00–now".
+function hourRange(simTime, inProgress) {
+    const start = clockOf(simTime, true);
+    if (inProgress) return `${start}–now`;
+    const nextHour = (Number(start.slice(0, 2)) + 1) % 24;              // 23:00 -> 00:00
+    return `${start}–${String(nextHour).padStart(2, "0")}${start.slice(2)}`;
+}
+
 function drawLogs(entries) {
     const panel = byId("logs");
     const stick = atBottom(panel);                  // decide before redrawing
     const list = byId("log-list");
     list.replaceChildren();
+    const newestHour = entries.filter((e) => e.kind === "hour").at(-1);   // at(-1) = the last one, like [-1] in Python
     for (const entry of entries) {                  // oldest first
         const line = html("li", `log log-${entry.kind}`);
         line.append(
-            html("span", "time", clockOf(entry.sim_time, true)),
+            html("span", "time", entry.kind === "hour"
+                ? hourRange(entry.sim_time, entry === newestHour) : clockOf(entry.sim_time, true)),
             html("span", "tick", String(entry.tick)),
             html("span", "text", logText(entry)),
         );

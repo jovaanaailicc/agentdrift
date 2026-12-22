@@ -415,7 +415,7 @@ def _tests() -> None:
         # /metrics: the measurements page, its script, the link back; its own files exist
         r = client.get("/metrics")
         assert r.status_code == 200 and b"/static/metrics.js" in r.data and b'href="/"' in r.data
-        assert b'rel="icon"' in r.data                # an empty tab icon: no /favicon.ico 404
+        assert b'rel="icon"' in r.data                # the tab icon: no /favicon.ico 404
         r.close()
         for name in ["metrics.css", "metrics.js"]:
             r = client.get(f"/static/{name}")
@@ -925,4 +925,4 @@ if __name__ == "__main__":
         app.config["DB_PATH"] = str(choose_file(sys.argv[1:]))
         print("Reading", Path(app.config["DB_PATH"]).resolve())
         server_log(f"server started, reading {Path(app.config['DB_PATH']).resolve()}")
-        app.run(host="127.0.0.1", port=5000, debug=True)
+        app.run(host="0.0.0.0", port=5000, debug=False)

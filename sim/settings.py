@@ -11,7 +11,7 @@ SIM_START_HOUR = 8 # every simulation starts from 8am no matter local time
 NIGHT_START_HOUR = 22
 NIGHT_END_HOUR = 5   
 
-REAL_TIME = False
+REAL_TIME = True
 # True: a step starts every TICK_SECONDS real seconds, on a schedule from when the loop starts; the wait
 # is only what is left after the model calls. A late step is caught up (no waiting until back on
 # schedule), never added up. A continued run starts a new schedule.

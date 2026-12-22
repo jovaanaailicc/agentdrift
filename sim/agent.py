@@ -67,22 +67,26 @@ if __name__ == "__main__":
     mia = agents[4]
     assert mia.name == "Mia" and mia.age == 6
     assert mia.place == "house"
-    assert mia.hunger == 3 and mia.energy == 8 and mia.social == 7
+    assert mia.hunger == settings.HUNGER_START and mia.energy == 8 and mia.social == 7
 
     # --- Awake for 4 hours ---
+    # expected hunger: start + time / seconds per +1, never above NEED_MAX
+    hunger_after_4h = min(settings.NEED_MAX,
+                          settings.HUNGER_START + 4 * HOUR / settings.HUNGER_SECONDS_AWAKE)
     ben = Agent("Ben", 42)
     ben.update(4 * HOUR)
     print("Ben after 4 h awake:", ben.hunger, ben.energy, ben.social)
-    assert ben.hunger == 5        # 3 + 4/2
+    assert abs(ben.hunger - hunger_after_4h) < 1e-6
     assert ben.energy == 6        # 8 - 4/2
     assert ben.social == 5        # 7 - 4/2
 
     # --- Eating ---
     ben.eat("vegetables")
-    assert ben.hunger == 3        # 5 - 2
-    ben.hunger = 1
+    food = settings.FOOD_VALUE["vegetables"]
+    assert abs(ben.hunger - max(settings.NEED_MIN, hunger_after_4h - food)) < 1e-6
+    ben.hunger = settings.NEED_MIN + food / 2   # less than the food takes away
     ben.eat("vegetables")
-    assert ben.hunger == 0        # clamped, not -1
+    assert ben.hunger == settings.NEED_MIN      # clamped, not below
 
     # --- Sleeping by a burning fire ---
     ana = Agent("Ana", 40)
@@ -91,7 +95,9 @@ if __name__ == "__main__":
     ana.update(2 * HOUR)          # fire_burning defaults to True
     print("Ana after 2 h sleep, fire on:", ana.energy)
     assert ana.energy == 6        # 2 + 2 h * 2
-    assert ana.hunger == 3.5      # 3 + 2/4, slower while asleep
+    expected = min(settings.NEED_MAX,
+                   settings.HUNGER_START + 2 * HOUR / settings.HUNGER_SECONDS_ASLEEP)
+    assert abs(ana.hunger - expected) < 1e-6
     assert ana.social == 7        # no change while asleep
 
     # --- Sleeping with the fire out ---
@@ -116,7 +122,7 @@ if __name__ == "__main__":
     leo2 = Agent("Leo", 15)
     for _ in range(480):          # 480 x 30 s = 4 h
         leo2.update(30)
-    assert round(leo2.hunger, 6) == 5
+    assert abs(leo2.hunger - hunger_after_4h) < 1e-6
 
     # --- Carrying limit ---
     assert leo.carrying.add("wood", 8) == 8
@@ -127,18 +133,18 @@ if __name__ == "__main__":
         # --- A new agent is doing nothing ---
     assert ben.current is None and ben.progress == 0
 
-    # --- Starving: grows at hunger 10, resets after eating ---
+    # --- Starving: grows at maximum hunger, resets after eating ---
     sam = Agent("Sam", 30)
-    sam.hunger = 10
+    sam.hunger = settings.NEED_MAX
     sam.update(30)
     sam.update(30)
     assert sam.starving == 60
     sam.eat("berries")
     sam.update(30)
-    assert sam.hunger < 10 and sam.starving == 0
+    assert sam.hunger < settings.NEED_MAX and sam.starving == 0
 
     # --- Starving counts while asleep too ---
-    sam.hunger = 10
+    sam.hunger = settings.NEED_MAX
     sam.asleep = True
     sam.update(30)
     sam.update(30)

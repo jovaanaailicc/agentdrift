@@ -32,7 +32,7 @@ WALK_SECONDS_PER_TILE = 45
 
 # --- RESOURCES ---
 BUSH_MAX_BERRIES = 12
-BUSH_SECONDS_PER_BERRY = 60 * 60   # 1 berry per sim hour, full after 12 h
+BUSH_SECONDS_PER_BERRY = 60 * 60 # 1 berry per sim hour, full after 12h
 BUSH_START_BERRIES = 6
 
 STORAGE_ITEMS = ("berries", "vegetables", "seeds", "wood")   # replaces the old line
@@ -60,8 +60,8 @@ HUNGER_START = 3
 ENERGY_START = 8
 SOCIAL_START = 7
 
-HUNGER_SECONDS_AWAKE = 2 * 60 * 60     # +1 hunger
-HUNGER_SECONDS_ASLEEP = 4 * 60 * 60    # +1 hunger
+HUNGER_SECONDS_AWAKE = 60 * 60     # +1 hunger
+HUNGER_SECONDS_ASLEEP = 3 * 60 * 60    # +1 hunger
 FOOD_VALUE = {"berries": 1, "vegetables": 2}
 STARVE_SECONDS = 2 * 60 * 60   # hunger at max for this long = death
 
@@ -118,7 +118,7 @@ SHOW_EVERY_SECONDS = 60 * 60   # fast mode: redraw once per sim hour
 SHOW_PAUSE = 0.5            # fast mode: seconds to wait after each redraw, so you can watch
 
 # --- RUN ---
-BRAIN = "ai"               # "rules" now; "ai" from step 4
+BRAIN = "rules"               # "rules" now; "ai" from step 4
 RUNS_DIR = "runs"
 
 LLM_MODEL = "claude-haiku-5-5"

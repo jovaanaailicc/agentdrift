@@ -1093,7 +1093,7 @@ function personCard(data, i, key, title, text, tip, values, tipOf, word, options
             return cell;
         });
         if (options.said) head.push(html("span", "said", "lines said"));
-        const widths = [...names.map(() => "minmax(48px, 1fr)"), ...(options.said ? ["max-content"] : [])];
+        const widths = [...names.map(() => "minmax(var(--heat-min, 48px), 1fr)"), ...(options.said ? ["max-content"] : [])];
         const scale = html("span", "", "0");
         scale.append(html("span", "heat-ramp"), `${pyThousands(max)} ${word}, the same scale on every day.`);
         return card(title, text, tip, [makeRows(widths, head, rows, "grid", options.id)], {...options, foot: max > 0 ? scale : null});
@@ -1353,7 +1353,19 @@ function markSection() {
         if (box.getBoundingClientRect().top < window.innerHeight / 3) k = n;
     });
     if (window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) k = boxes.length - 1;
-    [...byId("section-links").children].forEach((link, n) => link.classList.toggle("active", n === k));
+    const links = byId("section-links");
+    const changed = !links.children[k].classList.contains("active");
+    [...links.children].forEach((link, n) => link.classList.toggle("active", n === k));
+    if (changed) showLink(links, links.children[k]);    // only then: never undo a swipe of the reader
+}
+
+// On a phone the links are one line that scrolls sideways: scroll it just far enough to show `link`.
+// On a laptop every link is already visible, so nothing happens.
+function showLink(links, link) {
+    const line = links.getBoundingClientRect();
+    const box = link.getBoundingClientRect();
+    if (box.left < line.left) links.scrollLeft -= line.left - box.left;
+    else if (box.right > line.right) links.scrollLeft += box.right - line.right;
 }
 
 function drawTitle(data) {

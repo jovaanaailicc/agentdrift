@@ -677,3 +677,133 @@ body {
     flex-shrink: 0;
 }
 .note.not-seen           { opacity: 0.5; }   /* "all notes": not in the notebook, dimmed */
+
+/* ---------- phone (both pages share this file; what only /metrics needs is in metrics.css) ----------
+   Used only when the window is at most 800 px wide, so the laptop layout never sees it. */
+@media (max-width: 800px) {
+    /* one column that scrolls like a normal page; the order here is the order on the screen */
+    #page {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: none;           /* every row as tall as its content */
+        grid-template-areas:
+            "header"
+            "status"
+            "map"
+            "state"
+            "logs"
+            "right";
+        height: auto;
+        gap: 8px;
+        padding: 8px;
+    }
+
+    /* header: the name and the link on the first line, the numbers under them */
+    #header {
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        padding: 2px 4px 6px;
+    }
+    #run-name {
+        flex: 1 1 calc(100% - 80px);        /* so wide that only the link fits next to it */
+        margin-right: 0;
+        font-size: 18px;
+    }
+    #header .field {
+        order: 1;                           /* after the link, which has order 0 */
+        font-size: 13px;
+    }
+
+    /* status line: the warnings under the status */
+    #status {
+        flex-wrap: wrap;
+        gap: 4px 10px;
+    }
+    #status-text {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    #warnings {
+        flex: 1 1 100%;
+        margin-left: 20px;                  /* under the text, not under the dot */
+    }
+
+    /* map: as wide as the screen; the height follows from the viewBox, which is a square */
+    #map {
+        width: auto;
+        height: auto;
+        padding: 4px;
+    }
+    #map-svg {
+        height: auto;
+        aspect-ratio: 1;
+    }
+
+    /* no inner scrolling, except the logs: at most 40% of the screen, newest lines at the bottom */
+    #state,
+    #right,
+    .panel {
+        overflow: visible;
+    }
+    .panel {
+        flex: none;
+    }
+    #logs {
+        flex: none;
+        max-height: 40vh;
+    }
+
+    /* agent table: scrolls sideways by itself, the names stay.
+       separate: with "collapse" the lines between the rows wouldn't stay with the fixed cells */
+    #agents {
+        display: block;
+        overflow-x: auto;
+        border-collapse: separate;
+        border-spacing: 0;
+    }
+    #agents th:first-child,
+    #agents td:first-child {
+        position: sticky;
+        left: 0;
+        z-index: 1;                         /* above the cells that scroll under it */
+        border-right: 1px solid var(--border);
+    }
+    #agents td:first-child {
+        background: var(--panel);
+    }
+    /* asleep: dim the text in the name cell, not the cell: the other cells would show through it */
+    #agents tr.asleep td:first-child {
+        opacity: 1;
+    }
+    #agents tr.asleep td:first-child > * {
+        opacity: 0.55;
+    }
+
+    /* tabs: four equal ones, tall enough for a finger */
+    .tabs .tab {
+        flex: 1;
+        min-height: 44px;
+        padding: 0 4px;
+    }
+    .filter select {
+        font-size: 16px;                    /* iPhones zoom in on a tapped field with smaller text */
+    }
+    .notes-controls {
+        flex-wrap: wrap;
+    }
+
+    /* Errors tables: "12 (0.3%)" may break, the share goes under the count */
+    .errors-table th,
+    .errors-table td {
+        padding: 3px 4px;
+    }
+    .errors-table td.num {
+        white-space: normal;
+    }
+
+    /* nothing under 12 px (except the map's labels) */
+    .badge,
+    #projection-marks,
+    #hours-axis {
+        font-size: 12px;
+    }
+}

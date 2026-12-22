@@ -523,3 +523,173 @@
         grid-column: 1 / -1;
     }
 }
+
+/* ---------- phone ----------
+   The header's general phone look is in style.css; this file is loaded later, so it wins. */
+@media (max-width: 800px) {
+    /* the sticky top: about 140 px. Line 1: name, Refresh, Live page; line 2: the numbers;
+       then the links and the days, each on one line that scrolls sideways */
+    #top {
+        padding: 6px 10px 0;
+    }
+    #header {
+        gap: 4px 12px;
+        padding: 0 0 2px;
+        border-bottom: none;
+    }
+    #run-name {
+        flex: 1 1 calc(100% - 165px);       /* leaves room for the button and the link only */
+        font-size: 16px;
+    }
+    #refresh,
+    #live-link {
+        font-size: 13px;
+    }
+    #calc {
+        order: 1;
+        flex: 0 0 100%;
+        gap: 2px 12px;
+    }
+    #calc-note {
+        order: 2;
+        flex: 0 0 100%;
+        margin-left: 0;
+        font-size: 13px;
+    }
+    #calc-note:empty {                      /* no message: no line */
+        display: none;
+    }
+    .button {
+        padding: 4px 10px;
+        font-size: 13px;
+        white-space: nowrap;
+    }
+    #bar {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        gap: 0;
+    }
+    #section-links,
+    #day-bar {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;              /* swiping works without a visible scrollbar */
+    }
+    #section-links .tab,
+    #day-bar .button {
+        flex: none;                         /* keep their width instead of being squeezed */
+    }
+    #section-links .tab {
+        padding: 8px 10px;
+        font-size: 14px;
+    }
+    #day-bar {
+        padding: 4px 0 6px;
+    }
+    .section {
+        scroll-margin-top: 150px;           /* the sticky top is taller here than on a laptop */
+    }
+
+    /* cards: less padding, slightly smaller text */
+    #main {
+        padding: 8px 8px 40px;
+    }
+    .cards {
+        gap: 10px;
+    }
+    .card {
+        padding: 12px 10px;
+    }
+    .rows {
+        column-gap: 8px;
+    }
+    .row.head {
+        font-size: 12px;
+    }
+    .name {
+        font-size: 14px;
+    }
+    .big {
+        font-size: 16px;
+    }
+    .small {
+        font-size: 12.5px;
+    }
+    .help {
+        width: 26px;
+        height: 26px;
+        font-size: 14px;
+    }
+
+    /* time use: a percent that doesn't fit its segment is hidden, never cut in half.
+       The empty ::before fills the segment's first line; a text too wide to stand next to it
+       wraps to a second line, which is outside the 24 px bar and so invisible. */
+    .seg {
+        flex-wrap: wrap;
+        align-content: flex-start;
+        font-size: 12px;
+    }
+    .seg::before {
+        content: "";
+        width: 0;
+        height: 24px;
+    }
+
+    /* hourly activity (the only card with .hours): its rows scroll sideways, the names stay */
+    .card:has(.hours) .rows {
+        overflow-x: auto;
+        padding-bottom: 6px;
+    }
+    .card:has(.hours) .row > :first-child {
+        position: sticky;
+        left: 0;
+        z-index: 1;                         /* above the boxes that scroll under it */
+        align-self: stretch;
+        display: flex;
+        align-items: center;
+        padding-right: 8px;
+        background: var(--panel);
+    }
+    .card:has(.hours) .card-text::after {
+        content: "scroll sideways for all 24 hours";
+        display: block;
+        font-size: 12px;
+    }
+
+    /* the grids (who speaks to whom, notes about others): smaller boxes and numbers */
+    .rows.grid {
+        --heat-min: 32px;                   /* the boxes' smallest width, read by metrics.js' columns */
+        column-gap: 4px;
+    }
+    .rows.grid .row > .name:first-child {
+        padding-right: 4px;
+    }
+    .rows.grid .head .name {
+        font-size: 13px;
+    }
+    .heat {
+        height: 34px;
+        font-size: 13px;
+    }
+    .heat.gone {
+        font-size: 12px;
+    }
+    .said {
+        padding-left: 4px;
+    }
+    .said .stat-line {                      /* the unheard lines under the number */
+        flex-direction: column;
+        flex-wrap: nowrap;
+    }
+    .said .big {
+        font-size: 14px;
+    }
+    .said .small {
+        max-width: 72px;
+        font-size: 12px;
+    }
+    .heat-ramp {
+        width: 90px;
+    }
+}

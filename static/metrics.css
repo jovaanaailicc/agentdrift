@@ -553,11 +553,11 @@
     }
     #calc {
         order: 1;
-        flex: 0 0 100%;
+        flex: 1 1 0;                        /* the Agent review link (order 2) fits next to it */
         gap: 2px 12px;
     }
     #calc-note {
-        order: 2;
+        order: 3;
         flex: 0 0 100%;
         margin-left: 0;
         font-size: 13px;

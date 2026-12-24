@@ -6,8 +6,9 @@ The results are plain dicts and lists, so json.dumps can send them as they are.
 Everything works for any saved tick, not just the newest, so replay can use it too.
 """
 import json
+import math
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sim import settings                 # only for limits a run's own settings don't have
 from sim.actions import CONTINUE
@@ -626,9 +627,243 @@ def memory(conn: sqlite3.Connection, tick: int, agent: str, limit: int = 500) ->
     }
 
 
+# --- the Agent review page ---
+
+REVIEW_NEEDS = ("hunger", "energy", "social")
+_ONE = {"berries": "berry", "vegetables": "vegetable", "seeds": "seed"}     # wood stays wood
+# finished actions that join into one line while nothing else happens in between: what was done
+_REVIEW_JOINED = {"eat": "ate", "pick": "picked", "chop": "chopped"}
+
+
+def _items(n: int, item: str) -> str:
+    """(1, "berries") -> "1 berry", (3, "berries") -> "3 berries"."""
+    return f"{n} {_ONE.get(item, item) if n == 1 else item}"
+
+
+def _reached(before: float, after: float) -> tuple[str, int] | None:
+    """The whole number a need reached between two snapshots: 7.99 -> 8.0 is ("up", 8), 5.01 -> 5.0 is
+    ("down", 5). None if it didn't reach one."""
+    if after > before and math.floor(after) > math.floor(before):
+        return "up", math.floor(after)
+    if after < before and math.ceil(after) < math.ceil(before):
+        return "down", math.ceil(after)
+    return None
+
+
+def _finished_text(event: sqlite3.Row, target: str | None, own: dict[str, int], before: sqlite3.Row,
+                   after: sqlite3.Row, fire_was_burning: bool) -> tuple[str, bool, str | None, int] | None:
+    """One finished action as (text, got nothing, item, how many); None = not shown (a walk, a talk
+    that didn't raise social). own: how this step's own action changed what the agent carries."""
+    action, detail = event["action"], event["detail"]
+
+    def moved(done: str, failed: str, item: str, n: int, end: str = "") -> tuple[str, bool, str | None, int]:
+        return (f"{done} {_items(n, item)}{end}", False, item, n) if n > 0 else (failed, True, None, 0)
+
+    if action == "eat":
+        # from the hands, or from storage: then only the hunger shows it. At hunger 0 it can't show.
+        ate = own.get(target, 0) < 0 or after["hunger"] < before["hunger"] or before["hunger"] < 0.01
+        return moved("ate", f"wanted to eat {target}, but they were gone", target, int(ate))
+    if action == "pick":
+        return moved("picked", "picked, but got nothing", "berries", own.get("berries", 0))
+    if action == "chop":
+        return moved("chopped", "chopped, but couldn't carry the wood", "wood", own.get("wood", 0))
+    if action == "store":
+        return moved("put", f"wanted to store {target}, but had none left", target, -own.get(target, 0),
+                     " into storage")
+    if action == "take":
+        return moved("took", f"wanted {target} from storage, but got nothing", target, own.get(target, 0),
+                     " from storage")
+    if action == "plant":
+        return moved("planted", "planted nothing: no plot or seed left", "seeds", -own.get("seeds", 0))
+    if action == "harvest":
+        got = [_items(n, item) for item, n in own.items() if n > 0]
+        return ("harvested " + " and ".join(got), False, None, 0) if got else \
+               ("harvested, but got nothing", True, None, 0)
+    if action == "add_wood":
+        return moved("put", "put no wood on the hearth", "wood", -own.get("wood", 0), " on the hearth")
+    if action == "light":
+        return ("wanted to light the fire, but it was already burning", True, None, 0) if fire_was_burning \
+            else ("lit the fire", False, None, 0)
+    if action == "give":                                    # "2 berries to Mia" or "nothing given, Mia left"
+        n, _, rest = detail.partition(" ")
+        if not n.isdigit():
+            return f"wanted to give {target}: {detail}", True, None, 0
+        item, _, who = rest.partition(" ")
+        return f"gave {_items(int(n), item)} {who}", False, None, 0
+    if action == "talk":                                    # talk_outcome(): "with ..." = social went up
+        return (f"talked {detail}", False, None, 0) if detail.startswith("with ") else None
+    if action in ("rest", "sleep", "wake"):
+        return {"rest": "rested", "sleep": "fell asleep", "wake": "woke up"}[action], False, None, 0
+    return None                                             # go
+
+
+def _review_steps(states: list[sqlite3.Row], events: dict[int, list[sqlite3.Row]], times: dict[int, str],
+                  burning: dict[int, bool], chosen: dict[int, str | None]) -> tuple[list[dict], dict]:
+    """One agent's lines, oldest first, and the last change of each need. states: its snapshots."""
+    entries: list[dict] = []
+    last: dict[str, dict | None] = dict.fromkeys(REVIEW_NEEDS)
+
+    for before, after in zip(states, states[1:]):           # like for (i = 1; ...) with states[i-1], states[i]
+        time = times[after["tick"]]                         # a step's result is first seen in the next snapshot
+        found = events.get(before["tick"], [])
+        # which need this step's own action moves: eating hunger, resting energy, a real talk social
+        by_action = {}
+        for e in found:
+            if e["kind"] == "finished":
+                need = {"eat": "hunger", "rest": "energy", "talk": "social"}.get(e["action"])
+                if need and (e["action"] != "talk" or e["detail"].startswith("with ")):
+                    by_action[need] = e["id"]
+
+        for need in REVIEW_NEEDS:
+            reached = None if need in by_action else _reached(before[need], after[need])
+            if reached is not None:
+                way, number = reached
+                last[need] = {"sim_time": time, "way": way, "to": number}
+                entries.append({"kind": "need", "sim_time": time, "first_time": time, "nothing": False,
+                                "text": f"{need} {way} to {number}", "change": None})
+
+        if not found:
+            continue
+        # what this step's own action moved: the change in the hands, without what others gave
+        held, holds = json.loads(before["carrying"]), json.loads(after["carrying"])
+        own = {item: holds.get(item, 0) - held.get(item, 0) for item in holds.keys() | held.keys()}
+        for e in found:
+            if e["kind"] == "received":                     # "2 berries from Leo"
+                n, item, _ = e["detail"].split(" ", 2)
+                own[item] = own.get(item, 0) - int(n)
+
+        for e in found:
+            action, item, n = e["action"], None, 0
+            if e["kind"] == "received":
+                amount, thing, who = e["detail"].split(" ", 2)
+                text, nothing = f"got {_items(int(amount), thing)} {who}", False
+            elif e["kind"] == "collapsed":
+                text, nothing = "collapsed: no energy left, fell asleep", False
+            elif e["kind"] == "died":
+                text, nothing = "died of hunger", False
+            elif e["kind"] == "impossible":                 # only read for a dead agent
+                text, nothing = f"tried to {action.replace('_', ' ')}: {e['detail']}", True
+            else:
+                # the target: in the snapshot before, or (started and finished in one step) in the decision
+                target = before["current_target"] if before["current_action"] == action \
+                    else chosen.get(before["tick"])
+                shown = _finished_text(e, target, own, before, after, burning[before["tick"]])
+                if shown is None:
+                    continue
+                text, nothing, item, n = shown
+
+            change = None
+            for need, event_id in by_action.items():
+                if event_id == e["id"] and not nothing:
+                    change = {"need": need, "before": before[need], "after": after[need]}
+                    if after[need] != before[need]:
+                        last[need] = {"sim_time": time, "way": "up" if after[need] > before[need] else "down",
+                                      "to": after[need]}
+            entry = {"kind": "nothing" if nothing else e["kind"], "sim_time": time, "first_time": time,
+                     "nothing": nothing, "text": text, "change": change, "_join": None}
+            if action in _REVIEW_JOINED and n > 0:
+                entry["_join"] = (action, item)
+                entry["_n"] = n
+                previous = entries[-1] if entries else None
+                if previous is not None and previous.get("_join") == entry["_join"]:
+                    entries.pop()                           # one line for both: from the first to this one
+                    entry["_n"] += previous["_n"]
+                    entry["first_time"] = previous["first_time"]
+                    entry["text"] = f"{_REVIEW_JOINED[action]} {_items(entry['_n'], item)}"
+                    if change is not None:
+                        change["before"] = previous["change"]["before"]
+            if e["kind"] == "impossible":                   # the same try again and again: one line
+                entry["_join"], entry["_n"] = ("impossible", text), 1
+                previous = entries[-1] if entries else None
+                if previous is not None and previous.get("_join") == entry["_join"]:
+                    entries.pop()
+                    entry["_n"] += previous["_n"]
+                    entry["first_time"] = previous["first_time"]
+                    entry["text"] = f"{text} ({entry['_n']} times)"
+            entries.append(entry)
+
+    for entry in entries:                                   # the helper keys stay here
+        entry.pop("_join", None)
+        entry.pop("_n", None)
+    return entries, last
+
+
+def _review_rows(conn: sqlite3.Connection, agent: str, first: int, end: int, impossible: bool) -> tuple:
+    """What _review_steps needs about one agent, from snapshot `first` to snapshot `end`: its snapshots,
+    events per tick, village times, whether the fire burned, and the targets it chose.
+    impossible: also the actions it chose that weren't possible."""
+    window = (first, end)
+    states = conn.execute(
+        "SELECT tick, hunger, energy, social, carrying, current_action, current_target FROM agent_state "
+        "WHERE tick >= ? AND tick <= ? AND agent = ? ORDER BY tick", (*window, agent)).fetchall()
+    events: dict[int, list] = {}
+    for r in conn.execute("SELECT id, tick, kind, action, detail FROM events "
+                          "WHERE tick >= ? AND tick < ? AND agent = ? "
+                          "AND (kind IN ('finished', 'received', 'collapsed', 'died') OR (? AND kind = 'impossible')) "
+                          "ORDER BY id", (*window, agent, impossible)):
+        events.setdefault(r["tick"], []).append(r)          # like Java's computeIfAbsent
+    times, burning = {}, {}
+    for r in conn.execute("SELECT tick, sim_time, hearth_burning FROM world_state "
+                          "WHERE tick >= ? AND tick <= ?", window):
+        times[r["tick"]] = r["sim_time"]
+        burning[r["tick"]] = bool(r["hearth_burning"])
+    chosen = {r["tick"]: r["target"] for r in conn.execute(
+        "SELECT tick, target FROM actions WHERE tick >= ? AND tick < ? AND agent = ? AND action != ?",
+        (*window, agent, CONTINUE))}
+    return states, events, times, burning, chosen
+
+
+def review(conn: sqlite3.Connection, tick: int, hours: int = 3) -> dict | None:
+    """The Agent review page: for every agent its state at `tick`, and what changed its numbers or its
+    food in the `hours` village hours before it, newest first. None if `tick` isn't saved.
+    For a dead agent: the hours before its death, however long ago it died ("died" says when),
+    with the impossible actions it tried too.
+    Lines: a need reaching a whole number by itself, finished actions (without walks, and talks that
+    didn't raise social), things received, collapsing, dying. No speech, reasons or notes.
+    Only finished steps count: rows tagged < tick (see sim/db.py)."""
+    now = conn.execute("SELECT sim_time, day FROM world_state WHERE tick = ?", (tick,)).fetchone()
+    if now is None:
+        return None
+    saved = _run_settings(conn)
+    step_seconds = saved.get("TICK_SECONDS", settings.TICK_SECONDS)
+    starve_seconds = saved.get("STARVE_SECONDS", settings.STARVE_SECONDS)
+    window = hours * 3600 // step_seconds
+    # a dead agent's hours end at its first dead snapshot, one after the step with the "died" event
+    died = {r["agent"]: r["tick"] + 1 for r in conn.execute(
+        "SELECT agent, tick FROM events WHERE kind = 'died' AND tick < ?", (tick,))}
+
+    agents = []
+    for a in _agents_at(conn, tick, _places(conn)):
+        name = a["name"]
+        end = died.get(name, tick)
+        first = max(0, end - window)
+        rows, *rest = _review_rows(conn, name, first, end, impossible=name in died)
+        entries, last = _review_steps(rows, *rest)
+        entries.reverse()
+        starving = None
+        if a["starving"] > 0 and not a["dead"]:             # hunger is at 10: since when, and until when
+            moment = datetime.strptime(now["sim_time"], TIME_FORMAT)
+            starving = {
+                # the step that reached 10 already counted, so the first snapshot at 10 is one step later
+                "since": (moment - timedelta(seconds=a["starving"] - step_seconds)).strftime(TIME_FORMAT),
+                "dies_at": (moment + timedelta(seconds=starve_seconds - a["starving"])).strftime(TIME_FORMAT),
+            }
+        agents.append({
+            "name": name, "age": a["age"], "place": a["place"], "asleep": a["asleep"], "dead": a["dead"],
+            "action": a["action"], "carrying": a["carrying"], "starving": starving,
+            "needs": {need: {"value": a[need], "start": rows[0][need], "last": last[need]}
+                      for need in REVIEW_NEEDS},
+            "entries": entries,
+            "first_sim_time": rest[1][first],
+            "full": end - first == window,                  # False: the run is younger than that
+            "died": None if name not in died else dict(conn.execute(
+                "SELECT sim_time, day FROM world_state WHERE tick = ?", (end,)).fetchone()),
+        })
+    return {"tick": tick, "sim_time": now["sim_time"], "day": now["day"], "hours": hours, "agents": agents}
+
+
 if __name__ == "__main__":
     # In-memory database: free, fast, no API calls.
-    import math
     from sim import db, settings
     from sim.action import Action
     from sim.world import create_world
@@ -1460,5 +1695,144 @@ if __name__ == "__main__":
     assert row(shown, "run", "family")["impossible"]["count"] > 0
     assert row(shown, "run", "family")["cancelled"]["count"] > 0
     print("errors tests passed")
+
+    # ===== review: the Agent review page =====
+    from metrics.sample import play
+
+    def texts(result, name):
+        return [e["text"] for e in agent_in(result, name)["entries"]]
+
+    def agent_in(result, name):
+        return next(a for a in result["agents"] if a["name"] == name)
+
+    def line(result, name, text):
+        return next(e for e in agent_in(result, name)["entries"] if e["text"] == text)
+
+    assert _reached(7.99, 8.0) == ("up", 8) and _reached(8.0, 8.01) is None
+    assert _reached(5.01, 5.0) == ("down", 5) and _reached(5.0, 4.99) is None and _reached(3.0, 3.0) is None
+    assert _items(1, "berries") == "1 berry" and _items(2, "berries") == "2 berries" and _items(1, "wood") == "1 wood"
+
+    # the real rules, no model. Ana eats twice, gives, eats from storage; Ben is starving; Vera feeds
+    # the fire; Leo collapses; Mia is dead from the start
+    def setup(world):
+        for name, need in [("Ana", 5.4), ("Ben", 9.995), ("Vera", 2.5), ("Leo", 4.5)]:
+            agent_of(world, name).hunger = need
+        agent_of(world, "Ana").carrying.add("berries", 3)
+        agent_of(world, "Leo").energy = 0.01
+        agent_of(world, "Mia").dead = True
+        world.storage.add("berries", 1)
+        agent_of(world, "Vera").carrying.add("wood", 2)
+
+    plans = {
+        "Ana": {0: Action("eat", "berries"), 10: Action("eat", "berries"), 20: Action("give", "berries", 1, "Ben"),
+                22: Action("eat", "berries")},
+        "Ben": {30: Action("go", "north_bush"), 150: Action("harvest"), 151: Action("harvest"),
+                152: Action("store", "wood")},
+        "Vera": {0: Action("light"), 5: Action("add_wood", None, 2), 7: Action("rest"), 70: Action("sleep")},
+        "Leo": {},
+    }
+    conn = db.connect(":memory:")
+    world = make_run(conn, start="2026-12-16 08:00:00", setup=setup)
+    play(conn, world, 240, lambda w, a, step: plans[a.name].get(step))
+    r = review(conn, 65)
+    assert [a["name"] for a in r["agents"]] == NAMES
+    assert r["hours"] == 3 and all(a["full"] is False and a["died"] is None and
+                                   a["first_sim_time"] == "2026-12-16 08:00:00" for a in r["agents"])
+
+    # Ana: the two berries in one line, the third (from storage) after the give in its own
+    assert texts(r, "Ana") == ["ate 1 berry", "gave 1 berry to Ben", "ate 2 berries"], texts(r, "Ana")
+    both = agent_in(r, "Ana")["entries"][-1]
+    assert (both["first_time"], both["sim_time"]) == ("2026-12-16 08:05:00", "2026-12-16 08:10:00")
+    assert both["change"]["need"] == "hunger"
+    assert abs(both["change"]["before"] - (5.4 + 9 / 120)) < 1e-6            # just before the first berry
+    assert abs(both["change"]["after"] - (3.4 + 20 / 120)) < 1e-6            # just after the second
+    assert agent_in(r, "Ana")["needs"]["hunger"]["start"] == 5.4
+    assert agent_in(r, "Ana")["needs"]["hunger"]["last"]["way"] == "down"
+
+    # Ben: reached 10 at the first step, gets a berry; since / dies at (2 h of starving)
+    assert texts(r, "Ben") == ["got 1 berry from Ana", "hunger up to 10"], texts(r, "Ben")
+    ben_now = agent_in(r, "Ben")
+    assert ben_now["needs"]["hunger"]["last"] == {"sim_time": "2026-12-16 08:00:30", "way": "up", "to": 10}
+    assert ben_now["starving"] == {"since": "2026-12-16 08:00:30", "dies_at": "2026-12-16 10:00:00"}
+    assert agent_in(r, "Ana")["starving"] is None
+
+    # Vera: her "light" was impossible (the fire burns), so it isn't shown; wood, the crossings, rest later
+    assert "put 2 wood on the hearth" in texts(r, "Vera") and "hunger up to 3" in texts(r, "Vera")
+    assert abs((datetime.fromisoformat(line(r, "Vera", "hunger up to 3")["sim_time"])
+                - datetime(2026, 12, 16, 8, 30)).total_seconds()) <= 30
+    r = review(conn, 100)
+    assert "rested" in texts(r, "Vera") and "fell asleep" in texts(r, "Vera")
+    assert line(r, "Vera", "rested")["change"]["need"] == "energy"
+
+    # Leo collapses; the walk of Ben isn't shown; dead Mia has a card without lines
+    assert "collapsed: no energy left, fell asleep" in texts(r, "Leo") and "energy down to 0" in texts(r, "Leo")
+    assert not any("go" == t or "north_bush" in t for t in texts(r, "Ben"))
+    assert agent_in(r, "Mia")["dead"] and agent_in(r, "Mia")["entries"] == []
+
+    # Ben dies exactly when it said; the hours cut the window: 1 h before tick 240 starts at 120
+    r = review(conn, 240, hours=1)
+    assert all(a["full"] is True and a["first_sim_time"] == "2026-12-16 09:00:00" for a in r["agents"])
+    assert agent_in(r, "Ben")["dead"] and agent_in(r, "Ben")["starving"] is None
+    assert line(r, "Ben", "died of hunger")["sim_time"] == "2026-12-16 10:00:00"
+    assert "gave 1 berry to Ben" not in texts(r, "Ana") and "gave 1 berry to Ben" in texts(review(conn, 240, 2), "Ana")
+    assert review(conn, 239, 1)["agents"][1]["starving"]["dies_at"] == "2026-12-16 10:00:00"
+
+    # what a dead agent tried in vain is shown (repeats in one line), but not while it was alive
+    assert "tried to store: the storage is in the house" in texts(r, "Ben")
+    tried = line(r, "Ben", "tried to harvest: not in the garden (2 times)")
+    assert tried["nothing"] is True and (tried["first_time"], tried["sim_time"]) == (
+        "2026-12-16 09:15:30", "2026-12-16 09:16:00")
+    assert not any("tried" in t for t in texts(review(conn, 239), "Ben") + texts(r, "Vera"))
+
+    # long after a death: still the same hours before it, while the others' hours move on
+    at_death = agent_in(r, "Ben")
+    assert at_death["died"] == {"sim_time": "2026-12-16 10:00:00", "day": 1}
+    play(conn, world, 14 * 120, lambda w, a, step: None)
+    later = review(conn, 240 + 14 * 120, hours=1)
+    assert agent_in(later, "Ben") == at_death and texts(later, "Ben")[0] == "died of hunger"
+    assert agent_in(later, "Ana")["first_sim_time"] > "2026-12-16 10:00:00"
+    assert "hunger up to 10" in texts(review(conn, 240 + 14 * 120, hours=3), "Ben")      # what led to it
+    assert agent_in(review(conn, 200, hours=1), "Ben")["died"] is None                   # before it: not dead
+
+    # newest first; tick 0 has cards but no lines; a tick that isn't saved
+    for a in review(conn, 240)["agents"]:
+        shown_times = [e["sim_time"] for e in a["entries"]]
+        assert shown_times == sorted(shown_times, reverse=True)
+    assert all(a["entries"] == [] and a["needs"]["hunger"]["last"] is None for a in review(conn, 0)["agents"])
+    assert review(conn, 99999) is None
+    assert json.loads(json.dumps(r)) == r
+
+    # what got nothing: two pick at a bush with one berry; an eater whose last berry was taken; the
+    # second one lighting. A talk that raises social is shown, a talk nobody answered isn't
+    def setup2(world):
+        world.bushes["north_bush"].berries = 1
+        for name in ["Leo", "Mia"]:
+            agent_of(world, name).place = "north_bush"
+        world.storage.add("berries", 1)
+        world.hearth.burning = False
+        world.hearth.wood = 5
+
+    def choose2(w, a, step):
+        if a.name in ("Leo", "Mia"):
+            if step == 0:
+                return Action("pick")
+            return answer(Action("talk"), say="hello") if 25 <= step < 45 else None
+        if a.name == "Vera":
+            return Action("talk") if step == 25 else None
+        return {0: Action("eat", "berries"), 12: Action("light")}.get(step)
+
+    from metrics.sample import answer
+    conn = db.connect(":memory:")
+    world = make_run(conn, setup=setup2)
+    play(conn, world, 65, choose2)
+    r = review(conn, 65)
+    assert texts(r, "Leo") == ["talked with Mia", "picked 1 berry"], texts(r, "Leo")
+    assert texts(r, "Mia") == ["talked with Leo", "picked, but got nothing"], texts(r, "Mia")
+    assert line(r, "Mia", "picked, but got nothing")["nothing"] is True
+    assert line(r, "Mia", "talked with Leo")["change"]["after"] > line(r, "Mia", "talked with Leo")["change"]["before"]
+    assert "ate 1 berry" in texts(r, "Ana") and "lit the fire" in texts(r, "Ana")
+    assert "wanted to eat berries, but they were gone" in texts(r, "Ben")
+    assert not any("talk" in t for t in texts(r, "Vera"))
+    print("review tests passed")
 
     print("all view tests passed")

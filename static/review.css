@@ -1,0 +1,162 @@
+/* agentdrift: the Agent review page (/review).
+   The theme comes from style.css, loaded first by review.html. This file only adds what this page needs. */
+
+#review-page {
+    padding: 12px;
+}
+#page-links {
+    display: flex;
+    gap: 20px;
+    margin-left: auto;              /* to the right end of the header */
+}
+#page-links a {
+    margin-left: 0;                 /* style.css pushes #metrics-link right by itself; here the box does */
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 15px;
+    white-space: nowrap;
+}
+#page-links a:hover {
+    text-decoration: underline;
+}
+
+/* ---------- the hours switch and the status ---------- */
+#review-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 12px 4px;
+}
+#review-status {
+    margin-left: auto;
+}
+#review-status.problem {            /* server not reachable, or an error answer */
+    color: var(--warn);
+}
+
+/* ---------- the cards ----------
+   As many columns as fit, each at least 400 px wide; min(..., 100%) for a phone narrower than that. */
+#cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(400px, 100%), 1fr));
+    gap: 12px;
+    align-items: start;             /* a card is as tall as its own list */
+    font-size: 16px;                /* a bit bigger than the other pages' 14 px */
+}
+#cards .box {
+    padding: 18px 20px;
+}
+#cards.stale {                      /* the server went away: the last data stays, a little dimmed */
+    opacity: 0.6;
+}
+.agent-name {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 600;
+}
+.agent-doing {
+    margin: 2px 0 10px;
+    color: var(--muted);
+}
+
+/* the three needs: name | number now | when it last changed | from what to what in these hours */
+.review-needs {
+    width: 100%;
+    border-collapse: collapse;
+}
+.review-needs th {
+    text-align: left;
+    font-weight: normal;
+    color: var(--muted);
+}
+.review-needs th,
+.review-needs td {
+    padding: 3px 8px 3px 0;
+    vertical-align: baseline;
+}
+.review-needs .now {
+    font-family: var(--mono);
+    font-size: 21px;
+    font-weight: 600;
+}
+.review-needs .now.bad {
+    color: var(--bad);
+}
+.review-needs .range {
+    padding-right: 0;
+    text-align: right;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: 14px;
+    color: var(--muted);
+}
+.starving {
+    margin: 6px 0 0;
+    color: var(--bad);
+}
+
+/* the lines: time | what happened */
+.review-lines {
+    margin: 10px 0 0;
+    padding: 8px 0 0;
+    list-style: none;
+    border-top: 1px solid var(--border);
+}
+.review-lines li {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);     /* wide enough for "14:03–14:24" */
+    gap: 8px;
+    padding: 4px 0;
+}
+.review-lines .when {
+    font-family: var(--mono);
+    font-size: 14.5px;
+    line-height: 1.5;
+    color: var(--muted);
+}
+.review-lines .change {
+    font-family: var(--mono);
+    font-size: 14.5px;
+    white-space: nowrap;
+}
+.review-lines .line-need .what,
+.review-lines .line-nothing .what {
+    color: var(--muted);
+}
+.review-lines .line-need.bad .what,
+.review-lines .line-collapsed .what,
+.review-lines .line-died .what {
+    color: var(--bad);
+}
+
+/* ---------- phone (the header's general phone look is in style.css) ---------- */
+@media (max-width: 800px) {
+    #review-page {
+        padding: 8px;
+    }
+    #cards {
+        font-size: 15px;
+    }
+    #cards .box {
+        padding: 14px;
+    }
+    #run-picker {
+        flex: 1 1 calc(100% - 130px);       /* next to the name; the numbers and links go under them */
+    }
+    #page-links {
+        order: 2;                           /* after the numbers, which have order 1 */
+        gap: 14px;
+    }
+    #page-links a {
+        padding: 6px 0;                     /* easier to hit with a finger */
+        font-size: 13px;
+    }
+    .switch-option {
+        padding: 8px 14px;
+    }
+    #review-status {
+        flex: 1 1 100%;
+        margin-left: 0;
+    }
+}

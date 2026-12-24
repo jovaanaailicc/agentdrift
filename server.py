@@ -32,6 +32,7 @@ app.config["RUNS_DIR"] = settings.RUNS_DIR
 app.config["DB_PATH"] = None      # the command-line file; None = the newest run in RUNS_DIR
 
 LIMIT_MAX = 1000
+REVIEW_HOURS_MAX = 24       # /api/review looks back at most this many village hours
 SERVER_LOG_LINES = 1000     # /api/server-logs keeps this many of the newest lines
 
 
@@ -277,6 +278,12 @@ def metrics_page():
     return app.send_static_file("metrics.html")
 
 
+@app.get("/review")
+def review_page():
+    """The Agent review page; static/review.js fills it from /api/review."""
+    return app.send_static_file("review.html")
+
+
 @app.get("/api/runs")
 def api_runs():
     """The runs the picker offers, newest first. A file that can't be read, or has nothing saved yet,
@@ -303,17 +310,34 @@ def api_runs():
     return {"default": default, "automatic": app.config["DB_PATH"] is None, "runs": runs}
 
 
+def _with_run(conn: sqlite3.Connection, result: dict) -> dict:
+    """Add the run's status and which run the page is showing."""
+    result["status"] = view.run_status(conn, datetime.now())       # always about the newest tick
+    run = conn.execute("SELECT name, brain FROM run_info").fetchone()
+    result["run"] = {"file": _run_file()[0], "name": run["name"], "brain": run["brain"]}
+    return result
+
+
 @app.get("/api/state")
 def api_state():
     asked = _whole_number("tick", None)
 
     def work(conn):
         state = view.state_at(conn, _tick(conn, asked))
-        state["status"] = view.run_status(conn, datetime.now())    # always about the newest tick
-        run = conn.execute("SELECT name, brain FROM run_info").fetchone()
-        state["run"] = {"file": _run_file()[0],                    # which run the page is showing
-                        "name": run["name"], "brain": run["brain"]}
-        return state
+        return _with_run(conn, state)
+    return _read(work)
+
+
+@app.get("/api/review")
+def api_review():
+    """The Agent review page (view.review): ?hours=3 village hours back, ?tick=N."""
+    asked = _whole_number("tick", None)
+    hours = _whole_number("hours", 3)
+    if not 1 <= hours <= REVIEW_HOURS_MAX:
+        raise ApiError(400, f"hours must be between 1 and {REVIEW_HOURS_MAX}, got {hours}")
+
+    def work(conn):
+        return _with_run(conn, view.review(conn, _tick(conn, asked), hours))
     return _read(work)
 
 
@@ -490,6 +514,31 @@ def _tests() -> None:
             r = client.get(f"/static/{name}")
             assert r.status_code == 200, name
             r.close()
+
+        # /review: the Agent review page, its script, its links; both other pages link to it
+        r = client.get("/review")
+        assert r.status_code == 200 and b"/static/review.js" in r.data
+        assert b'href="/"' in r.data and b'href="/metrics"' in r.data
+        r.close()
+        for name in ["review.css", "review.js"]:
+            r = client.get(f"/static/{name}")
+            assert r.status_code == 200, name
+            r.close()
+        for url in ["/", "/metrics"]:
+            r = client.get(url)
+            assert b'href="/review"' in r.data, url
+            r.close()
+
+        # /api/review
+        r = client.get("/api/review")
+        assert r.status_code == 200 and r.json["tick"] == 2 and r.json["hours"] == 3, r.json
+        assert [a["name"] for a in r.json["agents"]] == [name for name, _ in settings.FAMILY]
+        assert r.json["status"]["status"] == "running" and r.json["run"]["file"] == "run 1.db"
+        assert client.get("/api/review?hours=12&tick=1").json["tick"] == 1
+        for bad in ["0", "25", "-1", "abc", ""]:
+            r = client.get(f"/api/review?hours={bad}")
+            assert r.status_code == 400 and list(r.json) == ["error"], (bad, r.json)
+        assert client.get("/api/review?tick=99").status_code == 404
 
         # /api/state
         r = client.get("/api/state")
@@ -1004,7 +1053,7 @@ def _run_tests(folder: Path) -> None:
     app.config["DB_PATH"] = None                             # as without a command-line file
     client = app.test_client()
     ROUTES = ["/api/state", "/api/logs", "/api/activity", "/api/cost", "/api/errors",
-              "/api/memory?agent=Ana", "/api/metrics"]
+              "/api/memory?agent=Ana", "/api/metrics", "/api/review"]
 
     def run_file(path: Path, steps: int, brain: str = "ai") -> Path:
         writer = db.connect(str(path))
@@ -1076,11 +1125,11 @@ def _run_tests(folder: Path) -> None:
         for url in ROUTES:
             r = get(url, bad)
             assert r.status_code == 404 and list(r.json) == ["error"], (url, bad, r.status_code, r.json)
-        for page_url in ["/", "/metrics"]:
+        for page_url in ["/", "/metrics", "/review"]:
             r = get(page_url, bad)
             assert r.status_code == 200, (page_url, bad)
             r.close()                                       # as in _tests: closes the html file
-    for script in ["/", "/metrics"]:                        # both pages load the picker
+    for script in ["/", "/metrics", "/review"]:             # every page loads the picker
         r = get(script)
         assert b"/static/runs.js" in r.data and b'id="run-list"' in r.data, script
         r.close()

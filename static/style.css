@@ -167,11 +167,16 @@ body {
 }
 #metrics-link {             /* the link to the measurements page (/metrics), at the right end */
     margin-left: auto;      /* in a flex row, "auto" takes all the free space: pushed to the right */
+}
+#metrics-link,
+#review-link {              /* the link to the Agent review page (/review) */
     color: var(--accent);
     text-decoration: none;
     font-size: 15px;
+    white-space: nowrap;
 }
-#metrics-link:hover {
+#metrics-link:hover,
+#review-link:hover {
     text-decoration: underline;
 }
 
@@ -803,6 +808,11 @@ body {
     }
     #header .field {
         order: 1;                           /* after the link, which has order 0 */
+        font-size: 13px;
+    }
+    #review-link {
+        order: 2;                           /* after the numbers, at the right end */
+        margin-left: auto;
         font-size: 13px;
     }
 

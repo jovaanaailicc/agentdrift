@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>agentdrift · agent review</title>
+    <link rel="icon" type="image/svg+xml" href="/static/icon.svg">
+    <!-- the theme (colours, fonts, .box, #header, .switch, .badge) comes from the live page's style.css -->
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/review.css">
+</head>
+<body>
+<!-- One card per agent: its numbers now, and what changed them in the last village hours.
+     review.js fills everything from /api/review every 3 s. -->
+<div id="review-page">
+    <header id="header">
+        <span id="run-name">agentdrift</span>
+        <!-- the run picker: runs.js fills the list from /api/runs every time it is opened -->
+        <div id="run-picker">
+            <button id="run-button" type="button" aria-expanded="false" aria-controls="run-list"
+                    title="Choose a run"><span id="run-label">run</span> <span aria-hidden="true">▾</span></button>
+            <ul id="run-list" class="hidden"></ul>
+        </div>
+        <span class="field"><span class="label">day</span><span id="day">-</span></span>
+        <span class="field"><span class="label">time</span><span id="time">-</span></span>
+        <nav id="page-links">
+            <a id="live-link" href="/">Live page</a>
+            <a id="metrics-link" href="/metrics">Metrics</a>
+        </nav>
+    </header>
+
+    <div id="review-bar">
+        <span class="muted">Last</span>
+        <!-- the active button is marked; review.js reads data-hours -->
+        <div class="switch">
+            <button class="switch-option active" type="button" data-hours="3">3 h</button>
+            <button class="switch-option" type="button" data-hours="6">6 h</button>
+            <button class="switch-option" type="button" data-hours="12">12 h</button>
+        </div>
+        <span class="muted">village time, newest first (for the dead: before their death)</span>
+        <span id="review-status" class="muted">connecting…</span>
+    </div>
+
+    <main id="cards"></main>
+</div>
+
+<!-- at the end of <body>: every element above exists when the scripts run -->
+<script src="/static/runs.js"></script>
+<script src="/static/review.js"></script>
+</body>
+</html>

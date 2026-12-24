@@ -1,5 +1,5 @@
-// The run picker in the header of both pages, and the run every request asks for.
-// Loaded before app.js / metrics.js, which use RUN, withRun() and showRun().
+// The run picker in the header of every page, and the run every request asks for.
+// Loaded before app.js / metrics.js / review.js, which use RUN, withRun() and showRun().
 //
 // The choice is only in the page's address (/?run=run3.db): two tabs can show two runs, and a reload
 // or a copied link keeps it. Without ?run the server decides: the newest run, or the file it was
@@ -98,8 +98,8 @@ function runsOpen() {
 
 if (RUN !== null) document.getElementById("run-label").textContent = runTitle(RUN);   // until the first answer
 
-// the links between the two pages keep the chosen run
-for (const link of document.querySelectorAll("#metrics-link, #live-link")) {
+// the links between the pages keep the chosen run
+for (const link of document.querySelectorAll("#metrics-link, #live-link, #review-link")) {
     link.href = withRun(link.getAttribute("href"));
 }
 

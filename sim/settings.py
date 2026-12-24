@@ -6,12 +6,12 @@ MAP_HEIGHT = 20
 # setting up the worlds own clock, how  it connects to real time i decide
 TICK_SECONDS = 30
 # every tick lasts 30 sec
-SIM_DAYS = 3
+SIM_DAYS = 1.25
 SIM_START_HOUR = 8 # every simulation starts from 8am no matter local time
 NIGHT_START_HOUR = 22
 NIGHT_END_HOUR = 5   
 
-REAL_TIME = True
+REAL_TIME = False
 # True: a step starts every TICK_SECONDS real seconds, on a schedule from when the loop starts; the wait
 # is only what is left after the model calls. A late step is caught up (no waiting until back on
 # schedule), never added up. A continued run starts a new schedule.

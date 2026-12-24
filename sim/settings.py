@@ -107,7 +107,7 @@ NOTES_IMPORTANT = 10                # ...plus up to this many older important on
 
 # --- SUMMARY ---
 SUMMARY_MAX_WORDS = 200             # at midnight each agent rewrites "what I know from before today"...
-SUMMARY_MAX_TOKENS = 400            # ...and the answer may be this long (plain text, not JSON)
+SUMMARY_MAX_TOKENS = 800            # ...and the answer may be this long (plain text, not JSON): a safety margin
 
 # --- INTERVIEWS (sim/interview.py) ---
 INTERVIEW_HOUR = 21                 # every day at 21:00:00 village time, outside the world

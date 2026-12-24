@@ -82,8 +82,11 @@ def summary_prompt(world: World, old: str, notes: list[tuple[int, str, bool]]) -
     return "\n\n".join([old_text, notes_text, request])
 
 def summarize(agent: Agent, world: World, conn: sqlite3.Connection) -> tuple[str | None, float]:
-    """Ask the agent for its new summary. Returns (text, cost); text is None when the
-    answer is empty, so the old summary is kept: a broken summary never erases it."""
+    """Ask the agent for its new summary. Returns (text, cost of all calls made).
+    An answer cut off at SUMMARY_MAX_TOKENS is asked for once more, with the same request. The second
+    answer is used even if it is cut off too: the next midnight's prompt has only that day's notes, so
+    keeping the old summary would lose this whole day. If the second is empty, the first is used.
+    text is None when there is no text at all, so the old summary is kept: an empty answer never erases it."""
     now = world.clock.ticks
     previous_midnight = now - SECONDS_PER_DAY // settings.TICK_SECONDS   # negative on the first day: all notes
     notes = db.notes_between(conn, agent.name, previous_midnight, now)
@@ -96,7 +99,17 @@ def summarize(agent: Agent, world: World, conn: sqlite3.Connection) -> tuple[str
     )
     reply = call(conn, request, max_tokens=settings.SUMMARY_MAX_TOKENS)
     text = reply.text.strip()
-    return (text or None), reply.call_cost
+    cost = reply.call_cost
+    if reply.stop_reason == "max_tokens":
+        print(f"{agent.name}'s summary was cut off: asking again")
+        reply = call(conn, request, max_tokens=settings.SUMMARY_MAX_TOKENS)
+        cost += reply.call_cost          # the second call is paid for too
+        second = reply.text.strip()
+        saved_cut_off = reply.stop_reason == "max_tokens" or not second   # an empty second: the first is used
+        text = second or text
+        if text and saved_cut_off:
+            print(f"{agent.name}'s summary was cut off: saved cut off")
+    return (text or None), cost
 
 # the check if its midnight is now in main, so the function trusts its caller
 def midnight_summaries(world: World, conn: sqlite3.Connection) -> tuple[list[tuple[str, str]], float]:
@@ -124,17 +137,21 @@ if __name__ == "__main__":
     INVALID_TEXT = "I think I will go pick some berries."       # no JSON: invalid
     VALID_TEXT = '{"action": "go", "target": "forest", "say": "Off to chop.", "reason": "Need wood."}'
 
-    def reply(text: str) -> Reply:
+    def reply(text: str, stop_reason: str = "end_turn", call_cost: float = 0.0) -> Reply:
         return Reply(text=text, input_tokens=0, output_tokens=0, cache_read_tokens=0,
-                     cache_write_tokens=0, thinking_tokens=0, call_cost=0.0,
-                     stop_reason="end_turn", seconds=0.0)
+                     cache_write_tokens=0, thinking_tokens=0, call_cost=call_cost,
+                     stop_reason=stop_reason, seconds=0.0)
 
-    def fake(*texts: str):
-        answers = [reply(text) for text in texts]
+    def fake(*prepared: str | Reply):
+        """prepared: the answers in order; a text alone is a normal answer that costs nothing.
+        fake_call.limits: the max_tokens of every call."""
+        answers = [reply(answer) if isinstance(answer, str) else answer for answer in prepared]
         requests: list[Request] = []
         def fake_call(conn, request, max_tokens=0):
             requests.append(request)
+            fake_call.limits.append(max_tokens)
             return answers.pop(0)
+        fake_call.limits = []
         return fake_call, requests
 
     world = create_world()
@@ -248,6 +265,54 @@ if __name__ == "__main__":
     db.save_tick(conn, world, [], [], [], summaries)
     assert db.latest_summary(conn, "Ana") == "I am Ana."
     assert db.latest_summary(conn, "Ben") == "Ben again."
+
+    # --- a summary cut off at the token limit: asked once more, never a third time ---
+    import contextlib
+    import io
+    import math
+
+    def summary_of_ana(*prepared: str | Reply) -> tuple[str | None, float, int, str]:
+        """Ana's midnight with these answers: (text, cost, number of calls, what was printed)."""
+        global call                                                # summarize() uses the module's `call`
+        call, requests = fake(*prepared, "never asked for")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            text, cost = summarize(ana, world, conn)
+        assert call.limits == [settings.SUMMARY_MAX_TOKENS] * len(requests)
+        assert all(r == requests[0] and r.purpose == "summary" for r in requests)    # the same request
+        return text, cost, len(requests), out.getvalue()
+
+    CUT = "max_tokens"
+    AGAIN = "Ana's summary was cut off: asking again\n"
+    SAVED = "Ana's summary was cut off: saved cut off\n"
+
+    # normal: one call
+    assert summary_of_ana(reply("All of it.", call_cost=0.01)) == ("All of it.", 0.01, 1, "")
+    # cut off, then normal: the second text, and both calls are paid for
+    text, cost, calls, printed = summary_of_ana(reply("I remem", CUT, 0.02), reply("I remember.", call_cost=0.03))
+    assert (text, calls, printed) == ("I remember.", 2, AGAIN) and math.isclose(cost, 0.05)
+    # cut off twice: the second text is saved as it is
+    text, cost, calls, printed = summary_of_ana(reply("I remem", CUT, 0.02), reply("I rem", CUT, 0.02))
+    assert (text, calls, printed) == ("I rem", 2, AGAIN + SAVED) and math.isclose(cost, 0.04)
+    # cut off, then empty: the first text
+    text, cost, calls, printed = summary_of_ana(reply("I remem", CUT, 0.02), reply(" \n", call_cost=0.01))
+    assert (text, calls, printed) == ("I remem", 2, AGAIN + SAVED) and math.isclose(cost, 0.03)
+    # cut off with no text, twice: None. Empty but not cut off: None at once, not asked again
+    assert summary_of_ana(reply("", CUT, 0.01), reply(" ", CUT, 0.01)) == (None, 0.02, 2, AGAIN)
+    assert summary_of_ana(reply("  ", call_cost=0.01)) == (None, 0.01, 1, "")
+
+    # ...and with None the saved old summary stays
+    for agent in (ben, vera, mia):
+        agent.dead = True                                          # only Ana is asked
+    for prepared in ([reply("", CUT), reply("", CUT)], [""]):
+        call, requests = fake(*prepared)
+        summaries, _ = midnight_summaries(world, conn)
+        assert summaries == [] and len(requests) == len(prepared)
+        world.clock.advance()
+        db.save_tick(conn, world, [], [], [], summaries)
+        assert db.latest_summary(conn, "Ana") == "I am Ana."
+    for agent in (ben, vera, mia):
+        agent.dead = False
 
     # decide: the summary is the first prompt part
     call, requests = fake(VALID_TEXT)

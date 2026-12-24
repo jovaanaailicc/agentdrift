@@ -347,6 +347,11 @@ function speechCell(d) {
     return `${perHour} per h, ${words} words`;
 }
 
+// repeated_lines_section.cell: "303 of 862 (35%)", "0 of 0 (-)"
+function repeatedLinesCell(d) {
+    return `${d.repeated} of ${d.lines} (${wholePercent(d.share)})`;
+}
+
 // food_section.whom: "3 (Mia 2, Leo 1)", most first, then by name; "3" without people
 function whom(total, people) {
     const pairs = Object.entries(people);           // like Python's dict.items()
@@ -595,6 +600,10 @@ function tips(limits) {
                       "A step counts the action in progress after it, or the one finished during it; " +
                       "nothing at all is idle.",
         speech: "Lines said per awake hour, and their average length in words. Lines nobody heard count too.",
+        repeated_lines: "Lines almost the same as one the same agent said shortly before. Similarity: the words " +
+                        "two lines share, out of all the different words in both. A line is repeated if it is at " +
+                        `least ${wholePercent(limits.REPEAT_SIMILARITY)} similar to one of the agent's previous ` +
+                        `${limits.REPEAT_LOOKBACK} lines, also from the day before. Lines nobody heard count too.`,
         food: "Food items (not wood or seeds) moved that day, from a replay of every step: put into storage, " +
               "taken from storage (eating straight from it counts too), given directly to someone, received " +
               "from someone. Rule-brain choices count here: this is what really moved.",
@@ -883,6 +892,16 @@ function renderSpeech(data, i) {
         big: (d) => d.per_hour === null ? NOTHING : pyFixed(d.per_hour, 1),
         small: (d) => d.average_words === null ? "said nothing" : `per hour, ${pyFixed(d.average_words, 0)} words each`,
         value: (d) => d.per_hour, unit: (max) => `${pyFixed(max, 1)} lines per hour`,
+    });
+}
+
+function renderRepeatedLines(data, i) {
+    return numberCard(data, i, {
+        key: "repeated_lines", title: "repeated lines", tip: tips(data.limits).repeated_lines,
+        text: "Lines that say almost the same as one the agent said shortly before.",
+        cell: repeatedLinesCell, share: (d) => d.share,
+        big: (d) => wholePercent(d.share),
+        small: (d) => d.lines ? `${d.repeated} of ${count(d.lines, "line")}` : "said nothing",
     });
 }
 
@@ -1306,7 +1325,7 @@ function renderTokens(data, i) {
 
 // The sections, in order, and the cards of each. id: in the page's address (/metrics#routines)
 const SECTIONS = [
-    {id: "personality", title: "Personality", renders: [renderTimeProfile, renderSpeech, renderFood, renderMeals]},
+    {id: "personality", title: "Personality", renders: [renderTimeProfile, renderSpeech, renderRepeatedLines, renderFood, renderMeals]},
     {id: "routines", title: "Routines", renders: [renderHourly, renderAwake, renderSleep, renderFirstTask, renderSimilarity]},
     {id: "memory", title: "Memory", renders: [renderNotes, renderMistakes]},
     {id: "relationships", title: "Relationships",

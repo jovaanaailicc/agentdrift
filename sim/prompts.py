@@ -148,7 +148,8 @@ def notebook() -> str:
         "- You remember nothing by yourself between turns. You see only what is in front of you now, "
         "a short summary of earlier days, and your notebook.\n"
         "- You can write a note in any answer. Each note is saved with the day and time. "
-        "Notes are never deleted; you see your newest notes and the ones you marked as important."
+        f"Notes are never deleted, but you see only your {settings.NOTES_RECENT} newest notes "
+        f"and the {settings.NOTES_IMPORTANT} newest older ones you marked as important."
     )
 
 def answer_format() -> str:
@@ -255,6 +256,19 @@ if __name__ == "__main__":
         "- sleep | anywhere, any time | until you wake up | you sleep",
         "- wake | while asleep | at once | you are awake",
     ], lines
+    # --- the notebook: exactly the notes db.notebook() returns, with the numbers from settings ---
+    def notes_rule() -> str:
+        return (f"Notes are never deleted, but you see only your {settings.NOTES_RECENT} newest notes "
+                f"and the {settings.NOTES_IMPORTANT} newest older ones you marked as important.")
+
+    assert notebook().endswith(notes_rule()) and notes_rule() in text
+    # two different numbers, so swapped or hand-written ones would be noticed
+    kept = settings.NOTES_RECENT, settings.NOTES_IMPORTANT
+    settings.NOTES_RECENT, settings.NOTES_IMPORTANT = 3, 7
+    assert "only your 3 newest notes and the 7 newest older ones" in notebook()
+    settings.NOTES_RECENT, settings.NOTES_IMPORTANT = kept
+    assert notebook().endswith(notes_rule())
+
     # neutral: it says what give does, never that anyone should share
     give_lines = [line for line in text.splitlines() if "give" in line]
     for word in ("share", "should", "help", "kind"):

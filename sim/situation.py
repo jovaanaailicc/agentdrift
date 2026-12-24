@@ -38,14 +38,15 @@ DOING = {
 
 # --- small helpers ---
 
-def whole(value: float) -> int:
-    # A need as a whole number. Rounded, but the ends of the scale are shown only when
-    # really reached: hunger 9.6 shows 9 (not yet starving), energy 0.3 shows 1 (not yet collapsed).
+def need_text(value: float) -> str:
+    # A need with one decimal: 3 -> "3.0". The ends of the scale, "0" and "10", are shown only
+    # when really reached: hunger 9.96 shows 9.9 (not yet starving), energy 0.04 shows 0.1.
     if value <= settings.NEED_MIN:
-        return settings.NEED_MIN
+        return str(settings.NEED_MIN)
     if value >= settings.NEED_MAX:
-        return settings.NEED_MAX
-    return min(settings.NEED_MAX - 1, max(settings.NEED_MIN + 1, round(value)))
+        return str(settings.NEED_MAX)
+    inside = min(settings.NEED_MAX - 0.1, max(settings.NEED_MIN + 0.1, value))
+    return f"{inside:.1f}"
 
 
 def clock_text(world: World, tick: int) -> str:
@@ -99,11 +100,19 @@ def time_line(world: World) -> str:
     return f"Day {world.clock.day()}, {world.clock.now().strftime('%H:%M')}, {part_of_day}"
 
 
+def place_line(agent: Agent) -> str:
+    # The place changes only on arrival, so a walking agent is told where they still are.
+    if agent.current is not None and agent.current.name == "go":
+        return (f"You are walking from {agent.place} to {agent.current.target}. "
+                f"Until you arrive, you are still at {agent.place}.")
+    return f"You are at: {agent.place}"
+
+
 def needs_line(agent: Agent) -> str:
     top = settings.NEED_MAX
-    line = (f"Your needs: Hunger {whole(agent.hunger)}/{top} ({top} = starving), "
-            f"Energy {whole(agent.energy)}/{top} ({top} = rested), "
-            f"Social {whole(agent.social)}/{top} ({top} = fulfilled)")
+    line = (f"Your needs: Hunger {need_text(agent.hunger)}/{top} ({top} = starving), "
+            f"Energy {need_text(agent.energy)}/{top} ({top} = rested), "
+            f"Social {need_text(agent.social)}/{top} ({top} = fulfilled)")
     if agent.hunger >= top:
         line += ". You are starving."
     return line
@@ -267,7 +276,7 @@ def situation(agent: Agent, world: World, conn: sqlite3.Connection) -> str:
 
     parts = [
         time_line(world),
-        f"You are at: {agent.place}",
+        place_line(agent),
         needs_line(agent),
         hands_line(agent),
         doing_line(agent),
@@ -308,7 +317,7 @@ if __name__ == "__main__":
     text = situation(ana, world, conn)
     print(text, "\n")
     assert text.startswith("Day 1, 12:00, daytime\nYou are at: house\n")
-    assert "Hunger 3/10 (10 = starving), Energy 8/10 (10 = rested), Social 7/10 (10 = fulfilled)" in text
+    assert "Hunger 3.0/10 (10 = starving), Energy 8.0/10 (10 = rested), Social 7.0/10 (10 = fulfilled)" in text
     assert "In your hands: empty" in text and "Doing: nothing" in text
     assert "Since your last turn: nothing new" in text
     assert "- Storage: 4 seeds\n- Hearth: burning, 3 wood" in text
@@ -365,13 +374,35 @@ if __name__ == "__main__":
     save(world, conn, [Decision(world.clock.ticks, "Ben", Action("continue"), decided_by="ai")])
     assert "could not be read" not in situation(ben, world, conn)
 
-    # --- the needs: whole numbers, the ends only when really reached ---
-    assert whole(9.6) == 9 and whole(10) == 10 and whole(0.3) == 1 and whole(0) == 0 and whole(5.5) == 6
+    # --- the needs: one decimal, the ends only when really reached ---
+    for value, shown in ((0, "0"), (0.04, "0.1"), (0.2, "0.2"), (3, "3.0"), (5.5, "5.5"),
+                         (9.6, "9.6"), (9.96, "9.9"), (10, "10"), (-0.5, "0"), (10.5, "10")):
+        assert need_text(value) == shown, (value, need_text(value))
     ben.hunger = 10
     assert "Hunger 10/10 (10 = starving), " in situation(ben, world, conn)
     assert "You are starving." in situation(ben, world, conn)
-    ben.hunger = 9.6
+    ben.hunger = 9.96
+    assert "Hunger 9.9/10 (10 = starving), " in situation(ben, world, conn)
     assert "You are starving." not in situation(ben, world, conn)
+
+    # --- walking: still at the old place until arrival; a standing agent sees only the place ---
+    world, conn = fresh()
+    ana, ben = world.agents[0], world.agents[1]
+    step(ana, Action("go", "north_bush"), world, tick)
+    walking = "You are walking from house to north_bush. Until you arrive, you are still at house."
+    text = situation(ana, world, conn)
+    assert text.startswith(f"Day 1, 12:00, daytime\n{walking}\nYour needs: ")
+    assert "You are at:" not in text and "Doing: go north_bush, " in text
+    assert "- Storage: 4 seeds" in text                          # and still sees the house
+    while ana.current is not None:                               # walks until she arrives
+        step(ana, Action(CONTINUE), world, tick)
+    text = situation(ana, world, conn)
+    assert "\nYou are at: north_bush\n" in text and "You are walking" not in text
+    step(ben, Action("chop"), world, tick)                       # not possible here: he stands still
+    assert "\nYou are at: house\n" in situation(ben, world, conn)
+    step(ben, Action("rest"), world, tick)                       # busy, but not walking
+    text = situation(ben, world, conn)
+    assert "\nYou are at: house\n" in text and "You are walking" not in text
 
     # --- a dead and a sleeping agent at the same place ---
     world, conn = fresh()
@@ -416,9 +447,9 @@ if __name__ == "__main__":
     text = situation(ben, world, conn)
     print(text, "\n")
     assert text.startswith("Day 1, 12:0")
-    assert "Your needs: Hunger 3/10" in text
+    assert "Your needs: Hunger 3.0/10" in text
     assert text.endswith(ASLEEP_QUESTION)
-    for hidden in ("You are at", "In your hands", "Who is here", "Storage", "Recently heard", QUESTION):
+    for hidden in ("You are at", "You are walking", "In your hands", "Who is here", "Storage", "Recently heard", QUESTION):
         assert hidden not in text
 
     # --- collapsing: the sleeper's short version says why ---

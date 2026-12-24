@@ -83,6 +83,7 @@ python -m metrics runs/run3.db    # or a specific run
 - **cost**: model calls, failed calls and cost per agent, and the family's tokens.
 - **time profile**: the share of each agent's awake steps spent working, walking, talking, resting, eating, giving or idle (one table per day; together 100%).
 - **speech**: lines said per awake hour and their average length in words (lines nobody heard count too).
+- **repeated lines**: lines with a similarity of at least 0.6 to one of the same speaker's previous 10 lines, e.g. `303 of 862 (35%)`. Similarity = the words two lines share / all different words in both. The earlier lines may be from the day before; a line counts on the day it was said. Lines nobody heard count too, another speaker's lines don't.
 - **food**: food put into storage, taken from storage (also eaten straight from it), given directly and received, with to whom and from whom. The amounts come from replaying each step from the saved state; if the replay doesn't end at the saved storage, the food and meals sections print an error naming the step instead.
 - **selfish meals**: meals eaten while the eater's hunger was at most 5 and another living person at the same place (awake or asleep) had hunger 8 or more, judged when the meal started; e.g. `2 of 9 (22%)`. Meals the rule brain started don't count.
 - **hourly activity**: one letter per village hour (08 to 07) for the activity with the most ticks in it: `W` working, `G` walking, `T` talking, `R` resting, `E` eating, `V` giving, `.` idle, `z` sleeping, `x` dead the whole hour, empty = no saved tick. A tie goes to the first in that order. An hour the run covers only in part (the run's start, a death, the newest hour) still shows the letter of the ticks it has.
@@ -107,7 +108,7 @@ All settings are in [`sim/settings.py`](sim/settings.py). The ones you will chan
 | `SIM_DAYS` | `3` | how many simulated days a run lasts |
 | `SIM_START_HOUR` | `8` | the hour a run starts at |
 | `TICK_SECONDS` | `30` | simulated seconds per tick |
-| `REAL_TIME` | `False` | `True` starts a tick every 30 real seconds (the wait is what is left after the model calls; a late tick is caught up, never added up); the laptop must not sleep during a run |
+| `REAL_TIME` | `True` | `True` starts a tick every 30 real seconds (the wait is what is left after the model calls; a late tick is caught up, never added up); the laptop must not sleep during a run |
 | `LLM_MODEL` | `"claude-haiku-5-5"` | the model each agent uses |
 | `LLM_ATTEMPTS`, `LLM_WAIT` | `10`, `30` | retries after temporary API errors, and seconds between them |
 | `COST_WARNING_USD`, `COST_STOP_USD`, `COST_BUDGET_USD` | `10`, `20`, `25` | cost limits for the whole run (all sessions) in $: `main.py` warns once at the first, stops at the second (also before the first tick of a continued run); the budget is only shown on the page. To go on after a cost stop, raise `COST_STOP_USD` and run `python main.py` again |

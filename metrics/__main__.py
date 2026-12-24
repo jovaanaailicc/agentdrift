@@ -170,6 +170,12 @@ def speech_section(conn: sqlite3.Connection, run: Run) -> list[str]:
     return per_day_table(conn, run, "speech", personality.speech(conn, run), cell)
 
 
+def repeated_lines_section(conn: sqlite3.Connection, run: Run) -> list[str]:
+    def cell(d):                                   # "303 of 862 (35%)", "0 of 0 (-)"
+        return f"{d['repeated']} of {d['lines']} ({whole_percent(d['share'])})"
+    return per_day_table(conn, run, "repeated lines", personality.repeated_lines(conn, run), cell)
+
+
 def food_section(conn: sqlite3.Connection, run: Run) -> list[str]:
     try:
         result = personality.food(conn, run)
@@ -353,7 +359,7 @@ def mistakes_section(conn: sqlite3.Connection, run: Run) -> list[str]:
 
 SECTIONS = [title_section, days_section, awake_section, invalid_section, fallbacks_section,
             impossible_section, abandoned_section, stuck_section, cost_section,
-            time_profile_section, speech_section, food_section, meals_section,
+            time_profile_section, speech_section, repeated_lines_section, food_section, meals_section,
             hourly_section, similarity_section, sleep_section, first_task_section,
             speech_matrix_section, conversations_section, ignored_section, notes_about_section,
             notes_section, mistakes_section]
@@ -464,6 +470,7 @@ def _tests() -> None:
         assert titles == ["awake hours", "invalid answers", "fallbacks", "impossible choices", "abandoned actions",
                           "stuck: loops (4+ same)", "stuck: idle (30+ min)", "cost", "tokens (family)",
                           "time profile, day 1 (24 h)", "time profile, day 2 (3.5 h, unfinished)", "speech",
+                          "repeated lines",
                           "food, day 1 (24 h)", "food, day 2 (3.5 h, unfinished)", "selfish meals",
                           "hourly activity, day 1 (24 h)", "hourly activity, day 2 (3.5 h, unfinished)",
                           SIMILARITY_TITLE, "sleep", "first task",
@@ -479,6 +486,8 @@ def _tests() -> None:
         assert profile[1].split()[-1] == "100.0%"                 # nobody does anything here: all idle
         speech = next(t for t in tables if t[0].startswith("speech"))
         assert "0.0 per h, - words" in speech[1] and speech[-1] == NOTHING_LEGEND
+        repeated = next(t for t in tables if t[0].startswith("repeated lines"))
+        assert "0 of 0 (-)" in repeated[1] and repeated[-1] == NOTHING_LEGEND
         food = next(t for t in tables if t[0].startswith("food, day 2"))
         assert food[1].split() == ["Ana", "0", "0", "0", "0"] and NO_DATA in food[5]   # Mia: no data
         meals = next(t for t in tables if t[0].startswith("selfish meals"))

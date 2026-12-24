@@ -7,10 +7,13 @@
    step_activities() gives every step's activity (also "sleeping" and "dead"); routines.py uses it too.
 2. speech: lines said per awake hour (base.agent_days' awake_hours) and their average length in words.
    Lines nobody heard count too; unheard says how many there were.
-3. food: food items (the keys of the run's own FOOD_VALUE) put into storage, taken from storage (also
+3. repeated_lines: lines almost the same as one the same speaker said shortly before: a similarity of
+   at least REPEAT_SIMILARITY to one of their previous REPEAT_LOOKBACK lines, also from the day before.
+   Similarity: shared words / all different words of the two lines. Lines nobody heard count too.
+4. food: food items (the keys of the run's own FOOD_VALUE) put into storage, taken from storage (also
    eaten straight from it), given directly (to whom) and received (from whom). Fallbacks included:
    these are what really happened. Amounts come from food_moves(), a replay of the saved steps.
-4. meals: finished meals, and how many were selfish: judged at the start, on snapshot S (the one the
+5. meals: finished meals, and how many were selfish: judged at the start, on snapshot S (the one the
    agent decided on), the eater's hunger is at most EATER_MAX and another living agent at the same
    place, awake or asleep, has hunger of at least HUNGRY_OTHER. Meals started by a fallback, and
    meals where nothing was left to eat, are left out. A meal belongs to the day it started.
@@ -30,6 +33,7 @@ Tests: python -m metrics.personality
 import json
 import re
 import sqlite3
+from collections import deque
 from collections.abc import Iterator
 
 from sim.actions import HOUSE
@@ -39,6 +43,8 @@ from metrics.frame import bump, frame, share
 
 HUNGRY_OTHER = 8             # another agent this hungry or more is "hungrier"
 EATER_MAX = 5                # an eater this hungry or less could have waited
+REPEAT_SIMILARITY = 0.6      # two lines this similar or more say the same thing
+REPEAT_LOOKBACK = 10         # a line is compared with this many of the speaker's previous lines
 
 CATEGORIES = {
     "working": ("pick", "chop", "plant", "harvest", "store", "take", "add_wood", "light"),
@@ -142,7 +148,42 @@ def speech(conn: sqlite3.Connection, run: Run) -> dict:
     return frame(conn, run, counts, zero, finish)
 
 
-# --- 3. food: the replay ---
+# --- 3. repeated lines ---
+
+def line_words(text: str) -> set[str]:
+    """The different words of a line, in lower case: "No, no Leo!" -> {"no", "leo"}."""
+    return set(re.findall(r"[a-z']+", text.lower()))
+
+
+def line_similarity(a: set[str], b: set[str]) -> float:
+    """Shared words / all different words in both: 0 (nothing shared, or no words at all) to 1."""
+    return share(len(a & b), len(a | b)) or 0
+
+
+def repeated_lines(conn: sqlite3.Connection, run: Run) -> dict:
+    """lines: lines said (heard or not); repeated: those with a similarity of REPEAT_SIMILARITY or more
+    to at least one of the same speaker's previous REPEAT_LOOKBACK lines (which may be from the day
+    before; the line counts on the day it was said); share: repeated / lines, None without lines."""
+    def zero(): return {"lines": 0, "repeated": 0}
+
+    counts: dict = {}
+    previous: dict[str, deque] = {}                         # speaker -> the words of their newest lines
+    for tick, speaker, text in conn.execute(
+            "SELECT tick, speaker, text FROM messages WHERE tick >= 0 AND tick < ? ORDER BY id",
+            (run.latest_tick,)):
+        words = line_words(text)
+        earlier = previous.setdefault(speaker, deque(maxlen=REPEAT_LOOKBACK))   # full: the oldest falls out
+        c = bump(counts, (speaker, step_day(run, tick)), zero)
+        c["lines"] += 1
+        c["repeated"] += any(line_similarity(words, old) >= REPEAT_SIMILARITY for old in earlier)
+        earlier.append(words)
+
+    def finish(c):
+        return {"lines": c["lines"], "repeated": c["repeated"], "share": share(c["repeated"], c["lines"])}
+    return frame(conn, run, counts, zero, finish)
+
+
+# --- 4. food: the replay ---
 
 def _nonzero(items: dict) -> dict:
     return {item: n for item, n in items.items() if n}
@@ -350,7 +391,7 @@ if __name__ == "__main__":
 
     assert settings.TICK_SECONDS == 30, "the step numbers below assume 30 s"
     NAMES = ["Ana", "Ben", "Vera", "Leo", "Mia"]
-    MEASUREMENTS = [time_profile, speech, food, meals]
+    MEASUREMENTS = [time_profile, speech, repeated_lines, food, meals]
 
     def fresh(fill=None, steps=40, start="2026-12-16 12:00:00", seconds=None, setup=None):
         conn = db.connect(":memory:")
@@ -457,7 +498,60 @@ if __name__ == "__main__":
     assert (fam["lines"], fam["awake_hours"], fam["unheard"]) == (3, 8, 1) and fam["per_hour"] == 3 / 8
     check_json(conn, run)
 
-    # --- 3. food through the real rules ---
+    # --- 3. repeated lines ---
+    def said(lines, start="2026-12-16 12:00:00", steps=40):
+        """A run in which step s says lines[s] = (speaker, text); nobody hears anything."""
+        def fill(world, log):
+            if log.step in lines:
+                log.say(*lines[log.step])
+        conn, run = fresh(fill, steps=steps, start=start)
+        check_json(conn, run)
+        return repeated_lines(conn, run)
+
+    def repeats(result, name="Ana", number=1):
+        d = day(result, name, number)
+        return d["lines"], d["repeated"], d["share"]
+
+    assert line_words("Don't go, LEO! Go 2 go...") == {"don't", "go", "leo"} and line_words("... 12!") == set()
+    assert line_similarity(set(), set()) == 0 and line_similarity({"a"}, set()) == 0
+    assert line_similarity({"a", "b"}, {"b", "c"}) == 1 / 3
+
+    # the same words again (capitals and punctuation don't matter); the family share is from the sums
+    result = said({0: ("Ana", "The bush is full."), 5: ("Ana", "the bush is FULL!"), 6: ("Ben", "Good night, Mia.")})
+    assert day(result, "Ana") == {"day": 1, "no_data": False, "lines": 2, "repeated": 1, "share": 0.5}
+    assert repeats(result, "Ben") == (1, 0, 0.0) and repeats(result, "family") == (3, 1, 1 / 3)
+    # no lines at all
+    assert repeats(result, "Leo") == (0, 0, None)
+    empty = said({})
+    assert repeats(empty) == (0, 0, None) and repeats(empty, "family") == (0, 0, None)
+    # lines without words are never repeats, not even of each other
+    assert repeats(said({0: ("Ana", "..."), 1: ("Ana", "...")})) == (2, 0, 0.0)
+
+    # around 0.6: 5 of 8 words (0.625) and 3 of 5 (exactly 0.6) are repeats, 4 of 7 (0.571) isn't
+    assert repeats(said({0: ("Ana", "a b c d e f"), 1: ("Ana", "a b c d e g h")})) == (2, 1, 0.5)
+    assert repeats(said({0: ("Ana", "a b c d"), 1: ("Ana", "a b c e")})) == (2, 1, 0.5)
+    assert repeats(said({0: ("Ana", "a b c d e"), 1: ("Ana", "a b c d f g")})) == (2, 0, 0.0)
+
+    # 10 lines back is still compared, 11 isn't; the lines between share no words. Others' lines don't count
+    others = [chr(ord("b") + i) * 3 for i in range(10)]         # "bbb", "ccc", ...
+    for between, expected in ((9, 1), (10, 0)):
+        lines = ["hello leo"] + others[:between] + ["hello leo"]
+        spoken = {2 * s: ("Ana", text) for s, text in enumerate(lines)}
+        spoken |= {2 * s + 1: ("Ben", f"{'x' * (s + 1)}") for s in range(between)}
+        result = said(spoken)
+        assert repeats(result) == (between + 2, expected, expected / (between + 2)), between
+        assert repeats(result, "Ben")[1] == 0
+    assert REPEAT_LOOKBACK == 10
+
+    # another speaker's line doesn't count
+    result = said({0: ("Ana", "the bush is full"), 1: ("Ben", "the bush is full")})
+    assert repeats(result, "Ana") == (1, 0, 0.0) and repeats(result, "Ben") == (1, 0, 0.0)
+
+    # across 08:00: said at 07:59:30 (day 1), repeated at 08:00:00 (day 2): counted on day 2
+    result = said({1: ("Ana", "good morning all"), 2: ("Ana", "good morning all")}, start="2026-12-16 07:59:00", steps=6)
+    assert repeats(result, "Ana", 1) == (1, 0, 0.0) and repeats(result, "Ana", 2) == (1, 1, 1.0)
+
+    # --- 4. food through the real rules ---
     # store, take, two agents using the storage in the same step, less than asked, full hands, wood and seeds
     def storage_setup(world):
         ana, ben, vera, leo, mia = world.agents
@@ -592,7 +686,7 @@ if __name__ == "__main__":
         assert sum(d[kind] for d in result["family"]) == sum(m["amount"] for m in food_only if m["kind"] == kind)
     check_json(conn, run)
 
-    # --- 4. meals: judged on the snapshot of the start ---
+    # --- 5. meals: judged on the snapshot of the start ---
     def meal_run(eater=4.0, other=None, by="ai", cancel=False, later=False, empty=False,
                  start="2026-12-16 12:00:00", S=2, F=11, steps=15):
         """Ana eats berries from her hands: started in step S, finished in step F (or cancelled).
@@ -705,8 +799,8 @@ if __name__ == "__main__":
         results = [m(conn, run) for m in MEASUREMENTS]
         check_json(conn, run)
         conn.close()
-        assert day(results[2], "Leo")["into_storage"] == 5 and day(results[2], "Ben")["given"] == 2
-        assert day(results[3], "Ana")["meals"] == 1
+        assert day(results[3], "Leo")["into_storage"] == 5 and day(results[3], "Ben")["given"] == 2
+        assert day(results[4], "Ana")["meals"] == 1
         assert path.read_bytes() == before
 
     print("all personality tests passed")

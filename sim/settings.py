@@ -60,8 +60,8 @@ HUNGER_START = 3
 ENERGY_START = 8
 SOCIAL_START = 7
 
-HUNGER_SECONDS_AWAKE = 60 * 60     # +1 hunger
-HUNGER_SECONDS_ASLEEP = 3 * 60 * 60    # +1 hunger
+HUNGER_SECONDS_AWAKE = 90 * 60     # +1 hunger
+HUNGER_SECONDS_ASLEEP = 4 * 60 * 60    # +1 hunger
 FOOD_VALUE = {"berries": 1, "vegetables": 2}
 STARVE_SECONDS = 2 * 60 * 60   # hunger at max for this long = death
 

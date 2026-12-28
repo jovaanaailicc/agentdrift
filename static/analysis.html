@@ -13,6 +13,13 @@
 <!-- What the AI judge found about the run: day 1 against day 3, per agent. analysis.js fills
      everything from /api/analysis, when the page opens and with Refresh. -->
 <div id="analysis-page">
+    <!-- the tabs between the pages: the same on every page, aria-current marks the open one -->
+    <nav id="page-tabs" aria-label="Pages">
+        <a id="live-link" href="/">Live page</a>
+        <a id="metrics-link" href="/metrics">Metrics</a>
+        <a id="review-link" href="/review">Agent review</a>
+        <a id="analysis-link" href="/analysis" aria-current="page">Analysis</a>
+    </nav>
     <header id="header">
         <span id="run-name">agentdrift</span>
         <!-- the run picker: runs.js fills the list from /api/runs every time it is opened -->
@@ -21,11 +28,6 @@
                     title="Choose a run"><span id="run-label">run</span> <span aria-hidden="true">▾</span></button>
             <ul id="run-list" class="hidden"></ul>
         </div>
-        <nav id="page-links">
-            <a id="live-link" href="/">Live page</a>
-            <a id="metrics-link" href="/metrics">Metrics</a>
-            <a id="review-link" href="/review">Agent review</a>
-        </nav>
     </header>
 
     <main id="main">

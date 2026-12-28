@@ -2,22 +2,7 @@
    The theme comes from style.css, loaded first by review.html. This file only adds what this page needs. */
 
 #review-page {
-    padding: 12px;
-}
-#page-links {
-    display: flex;
-    gap: 20px;
-    margin-left: auto;              /* to the right end of the header */
-}
-#page-links a {
-    margin-left: 0;                 /* style.css pushes #metrics-link right by itself; here the box does */
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 15px;
-    white-space: nowrap;
-}
-#page-links a:hover {
-    text-decoration: underline;
+    padding: 8px 12px 12px;
 }
 
 /* ---------- the hours switch and the status ---------- */
@@ -140,17 +125,6 @@
     }
     #cards .box {
         padding: 14px;
-    }
-    #run-picker {
-        flex: 1 1 calc(100% - 130px);       /* next to the name; the numbers and links go under them */
-    }
-    #page-links {
-        order: 2;                           /* after the numbers, which have order 1 */
-        gap: 14px;
-    }
-    #page-links a {
-        padding: 6px 0;                     /* easier to hit with a finger */
-        font-size: 13px;
     }
     .switch-option {
         padding: 8px 14px;

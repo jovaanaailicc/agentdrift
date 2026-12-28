@@ -17,6 +17,13 @@
 
 <!-- ===== top: stays at the top of the window while the page scrolls ===== -->
 <div id="top">
+    <!-- the tabs between the pages: the same on every page, aria-current marks the open one -->
+    <nav id="page-tabs" aria-label="Pages">
+        <a id="live-link" href="/">Live page</a>
+        <a id="metrics-link" href="/metrics" aria-current="page">Metrics</a>
+        <a id="review-link" href="/review">Agent review</a>
+        <a id="analysis-link" href="/analysis">Analysis</a>
+    </nav>
     <header id="header">
         <span id="run-name">agentdrift</span>
         <!-- the run picker: runs.js fills the list from /api/runs every time it is opened -->
@@ -28,9 +35,6 @@
         <span id="calc"></span>
         <span id="calc-note"></span>
         <button id="refresh" class="button">Refresh</button>
-        <a id="live-link" href="/">Live page</a>
-        <a id="review-link" href="/review">Agent review</a>
-        <a id="analysis-link" href="/analysis">Analysis</a>
     </header>
     <div id="bar">
         <nav id="section-links"></nav>      <!-- metrics.js: one link per section, jumps to it -->

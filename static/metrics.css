@@ -22,17 +22,21 @@
     --heat-high: #6aa6ff;
 }
 
-/* ---------- top: header, section links, day buttons ----------
+/* ---------- top: page tabs, header, section links, day buttons ----------
    position: sticky = it scrolls with the page until it reaches top: 0, then stays there. */
 #top {
     position: sticky;
     top: 0;
     z-index: 1;                     /* drawn above the cards that scroll under it */
     background: var(--bg);
-    padding: 10px 16px 0;
+    padding: 8px 16px 0;
 }
-#header {
-    align-items: center;
+#page-tabs {
+    margin-left: -4px;              /* with the next rule: the tabs and the name are exactly where */
+}
+#header {                           /* the other pages have them (this page's sides are 16 px, not 12) */
+    padding-left: 0;
+    padding-right: 0;
 }
 #calc {
     display: flex;
@@ -46,15 +50,6 @@
 }
 #calc-note.problem {                /* server not reachable, or an error answer */
     color: var(--warn);
-}
-#live-link {
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 15px;
-    white-space: nowrap;
-}
-#live-link:hover {
-    text-decoration: underline;
 }
 .button {
     background: var(--panel);
@@ -123,7 +118,7 @@
 
 /* ---------- the sections ---------- */
 .section {
-    scroll-margin-top: 104px;       /* a jump stops this far below the window's top, under the sticky #top */
+    scroll-margin-top: 150px;       /* a jump stops this far below the window's top, under the sticky #top */
 }
 .section h2 {
     margin: 22px 0 10px;
@@ -516,6 +511,11 @@
         grid-row: auto;
     }
 }
+@media (max-width: 920px) {         /* the header and the days go to a second row: #top is taller */
+    .section {
+        scroll-margin-top: 230px;
+    }
+}
 @media (max-width: 820px) {         /* one */
     .card,
     .card.half,
@@ -527,37 +527,31 @@
 /* ---------- phone ----------
    The header's general phone look is in style.css; this file is loaded later, so it wins. */
 @media (max-width: 800px) {
-    /* the sticky top: about 140 px. Line 1: name, run picker, Refresh, Live page; line 2: the numbers;
-       then the links and the days, each on one line that scrolls sideways */
+    /* line 1: the tabs; line 2: name, run picker, Refresh; line 3: the numbers; then the links and
+       the days, each on one line that scrolls sideways.
+       Only the links and the days stay at the top: all of it would take a third of the screen.
+       display: contents = #top's own box is gone, so #bar sticks to the page and not inside #top. */
     #top {
-        padding: 6px 10px 0;
+        display: contents;
+    }
+    #page-tabs {
+        margin: 8px;
     }
     #header {
-        gap: 4px 8px;
-        padding: 0 0 2px;
+        margin: 0 8px;
+        padding: 2px 4px;
         border-bottom: none;
     }
-    #run-name {
-        font-size: 14px;
-    }
     #run-picker {
-        flex: 1 1 100px;                    /* what the name, Refresh and the link leave */
-    }
-    #run-button {
-        padding: 4px 8px;
-        font-size: 13px;
-    }
-    #refresh,
-    #live-link {
-        font-size: 13px;
+        flex: 1 1 100px;                    /* what the name and Refresh leave */
     }
     #calc {
-        order: 1;
-        flex: 1 1 0;                        /* the Agent review link (order 2) fits next to it */
+        order: 1;                           /* after Refresh */
+        flex: 1 1 100%;
         gap: 2px 12px;
     }
     #calc-note {
-        order: 3;
+        order: 2;
         flex: 0 0 100%;
         margin-left: 0;
         font-size: 13px;
@@ -571,6 +565,11 @@
         white-space: nowrap;
     }
     #bar {
+        position: sticky;
+        top: 0;
+        z-index: 1;                         /* drawn above the cards that scroll under it */
+        padding: 0 10px;
+        background: var(--bg);
         flex-direction: column;
         flex-wrap: nowrap;
         align-items: stretch;
@@ -594,7 +593,7 @@
         padding: 4px 0 6px;
     }
     .section {
-        scroll-margin-top: 150px;           /* the sticky top is taller here than on a laptop */
+        scroll-margin-top: 90px;            /* under the links and the days */
     }
 
     /* cards: less padding, slightly smaller text */

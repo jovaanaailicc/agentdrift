@@ -46,7 +46,7 @@ Then open http://127.0.0.1:5000. The page shows the village map, the logs, the a
 - **Errors:** live error counters per agent and for the family, for the last village hour and the whole run: invalid answers (asked again), fallbacks, impossible choices and cancelled actions; the column titles explain each one on mouse-over
 - **Notes:** one agent's memory: its newest midnight summary and its notes (what it sees in its notebook, or all of them)
 
-Open http://127.0.0.1:5000/metrics (or click **Metrics** in the page's header) for the measurements: the same tables as `python -m metrics` (see below), one analysis day at a time, grouped by research question (personality, routines, memory, relationships, errors and cost). The buttons at the top switch the day; the newest day is chosen at first and the choice is remembered. Every title explains its measurement on mouse-over. The page asks the server again 5 minutes after each answer, or at once with **Refresh**; the header shows when the numbers were calculated and which village moment they describe. **Live page** goes back.
+Open http://127.0.0.1:5000/metrics (or click the **Metrics** tab, at the top left of every page) for the measurements: the same tables as `python -m metrics` (see below), one analysis day at a time, grouped by research question (personality, routines, memory, relationships, errors and cost). The buttons at the top switch the day; the newest day is chosen at first and the choice is remembered. Every title explains its measurement on mouse-over. The page asks the server again 5 minutes after each answer, or at once with **Refresh**; the header shows when the numbers were calculated and which village moment they describe.
 
 Open http://127.0.0.1:5000/review (or click **Agent review**) for one card per agent: what it is doing, its hunger, energy and social with the time each last changed, and what changed its numbers or its food in the last 3, 6 or 12 village hours, newest first. For a dead agent these are the hours before its death, however long ago it died, and the impossible actions it tried are listed too. A need gets a line whenever it reaches a whole number. Speech, walks, reasons and notes are left out. The page follows a live run (every 3 s).
 
@@ -197,7 +197,7 @@ judge/
   __main__.py      python -m judge: grades a run with the AI judge (asks before it sends anything)
   rules.md         the judge's rules and trait lists
   rules.py         the question and the check of the answer
-  blocks.py        one 4-hour block of one agent as text
+  blocks.py        one 2-hour block of one agent as text
   ask.py           sends the questions as a batch, saves the answers in runs/judge/
   report.py        the trial's own HTML page, the swap test's result
   results.py       pairs, spread and verdicts for the /analysis page

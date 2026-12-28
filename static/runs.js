@@ -98,8 +98,8 @@ function runsOpen() {
 
 if (RUN !== null) document.getElementById("run-label").textContent = runTitle(RUN);   // until the first answer
 
-// the links between the pages keep the chosen run
-for (const link of document.querySelectorAll("#metrics-link, #live-link, #review-link, #analysis-link")) {
+// the tabs between the pages keep the chosen run
+for (const link of document.querySelectorAll("#page-tabs a")) {
     link.href = withRun(link.getAttribute("href"));
 }
 

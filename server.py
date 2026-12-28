@@ -561,6 +561,16 @@ def _tests() -> None:
             assert b'href="/review"' in r.data, url
             r.close()
 
+        # the tabs: the same four links on every page, in the same order, and only the open page marked
+        pages = [b"/", b"/metrics", b"/review", b"/analysis"]
+        for page_url in pages:
+            r = client.get(page_url.decode())
+            tabs = r.data.split(b'<nav id="page-tabs"')[1].split(b"</nav>")[0]
+            assert re.findall(rb'href="([^"]*)"', tabs) == pages, page_url
+            assert re.findall(rb'href="([^"]*)" aria-current="page"', tabs) == [page_url]
+            assert tabs.count(b"aria-current") == 1, page_url
+            r.close()
+
         # /analysis: the page, its script, its links; every other page links to it
         r = client.get("/analysis")
         assert r.status_code == 200 and b"/static/analysis.js" in r.data

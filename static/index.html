@@ -14,6 +14,14 @@
      not by the order here. -->
 <div id="page">
 
+    <!-- the tabs between the pages: the same on every page, aria-current marks the open one -->
+    <nav id="page-tabs" aria-label="Pages">
+        <a id="live-link" href="/" aria-current="page">Live page</a>
+        <a id="metrics-link" href="/metrics">Metrics</a>
+        <a id="review-link" href="/review">Agent review</a>
+        <a id="analysis-link" href="/analysis">Analysis</a>
+    </nav>
+
     <!-- ===== header: run, day, village time, tick, cost ===== -->
     <header id="header">
         <span id="run-name">agentdrift</span>
@@ -27,9 +35,6 @@
         <span class="field"><span class="label">time</span><span id="time">-</span></span>
         <span class="field"><span class="label">tick</span><span id="tick">-</span></span>
         <span class="field"><span class="label">cost</span><span id="cost">-</span></span>
-        <a id="metrics-link" href="/metrics">Metrics</a>
-        <a id="review-link" href="/review">Agent review</a>
-        <a id="analysis-link" href="/analysis">Analysis</a>
     </header>
 
     <!-- ===== map ===== -->

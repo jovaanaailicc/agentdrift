@@ -105,6 +105,8 @@ def checks(source: Source, conn: sqlite3.Connection | None, swaps: list[dict]) -
     good = sum(s["passed"] for s in done)
     swap = "not done" if len(done) < len(SWAP_BLOCKS) else "passed" if good >= SWAP_PASS else "failed"
     weak = [s["agent"] for s in done if not s["passed"]]
+    short = {claims.PLANTED: f"{plants['right']} of {plants['of']} right",
+             "swap test": f"{good} of {len(done)} agents" + (f", not {' and '.join(weak)}" if weak else "")}
     found = {
         claims.PLANTED: (plants["state"], f"The judge got {plants['right']} of {plants['of']} claims right that code had made up "
                          f"from the saved world, half of them false. It needs {claims.PLANTED_PASS}.",
@@ -114,7 +116,7 @@ def checks(source: Source, conn: sqlite3.Connection | None, swaps: list[dict]) -
                       + (f" Not {' and '.join(weak)}: be careful with the personality results there." if weak else ""),
                       "the personality scores and traits can't be trusted: the judge can't tell the agents apart"),
     }
-    return [{"name": name, "state": state, "text": "Not done yet, so nothing shows how good the judge is at this." if state == "not done" else text,
+    return [{"name": name, "state": state, "short": "" if state == "not done" else short[name], "text": "Not done yet, so nothing shows how good the judge is at this." if state == "not done" else text,
              "warning": f"Failed, so {meaning}." if state == "failed" else "",
              "wrong": plants["wrong"] if name == claims.PLANTED else []}
             for name, (state, text, meaning) in found.items()]
@@ -288,7 +290,13 @@ if __name__ == "__main__":
         parts = {p["part"]: p for p in found["parts"]}
         assert list(parts) == ["promises", "interviews", "summaries", "inventions"]
         assert all(p["missing"] == p["unusable"] == 0 and len(p["rows"]) == 5 for p in parts.values())
-        assert all(len(row["cells"]) == len(p["columns"]) for p in parts.values() for row in p["rows"])
+        assert all(len(row["cells"]) == len(p["columns"]) == len(p["totals"]) for p in parts.values() for row in p["rows"])
+        for p in parts.values():                                # the pictures' numbers are the ones in the texts
+            for cell in (c for row in p["rows"] for c in row["cells"]):
+                f = cell.get("share")
+                assert f"{f['n']} of {f['of']} ({f['percent']}%) {p['word']}" == cell["text"] if f else " of " not in cell["text"], cell
+            assert p["part"] == "interviews" or all(f"{f['n']} of {f['of']} ({f['percent']}%)" in p["answer"] for f in p["totals"] if f)
+        assert [c["short"] for c in found["checks"]] == ["40 of 40 right", "5 of 5 agents"]
         assert "Vera" in parts["summaries"]["note"] and personality["missing"] == 0
         vera = {name: next(r for r in p["rows"] if r["agent"] == "Vera")["cells"] for name, p in parts.items()}
         assert vera["interviews"][2]["text"] == vera["summaries"][0]["text"] == vera["inventions"][2]["text"] == "died"

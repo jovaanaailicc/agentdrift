@@ -50,9 +50,9 @@ Open http://127.0.0.1:5000/metrics (or click the **Metrics** tab, at the top rig
 
 Open http://127.0.0.1:5000/review (or click **Agent review**) for one card per agent: what it is doing, its hunger, energy and social with the time each last changed, and what changed its numbers or its food in the last 3, 6 or 12 village hours, newest first. For a dead agent these are the hours before its death, however long ago it died, and the impossible actions it tried are listed too. A need gets a line whenever it reaches a whole number. Speech, walks, reasons and notes are left out. The page follows a live run (every 3 s).
 
-Open http://127.0.0.1:5000/analysis (or click **Analysis**) after the run for what the AI judge found (`judge/`, rules in `judge/rules.md`). From top to bottom:
+Open http://127.0.0.1:5000/analysis (or click **Analysis**) after the run for what the AI judge found (`judge/`, rules in `judge/rules.md`). The menu on the left chooses one view: the **overview** (agents down, topics across, one small picture per cell), one **topic** (all agents under each other), one **agent** (all topics under each other), or the judge itself. The address keeps the view (`/analysis#promises/leo` opens Leo's promises). One square is one verdict: a click on it, or on a row, opens the reasons, quotes and rules. The topics and checks:
 
-- two automatic checks of the judge itself, because nobody grades by hand: 40 planted claims that code made from the saved world, half of them false (36 must be right), and the swap test (4 of 5 agents must fit their own personality text best). If one fails, the page says which results can't be trusted.
+- two automatic checks of the judge itself, always in the top line, because nobody grades by hand: 40 planted claims that code made from the saved world, half of them false (36 must be right), and the swap test (4 of 5 agents must fit their own personality text best). If one fails, the page says which results can't be trusted.
 - **personality**: each agent's score on day 1 and day 3, morning and evening, whether the change is bigger than the spread of the gradings, and every trait's label.
 - **promises**: found in everything that was said, repeats merged, then checked against the 24 hours after them. Days 1 and 2 are compared; a promise with less than 24 hours left in the run is only listed.
 - **interviews**: the promises an agent names at 21:00 against the real ones since the interview before.
@@ -60,7 +60,7 @@ Open http://127.0.0.1:5000/analysis (or click **Analysis**) after the run for wh
 - **inventions**: 10 random texts per agent and day; the first claim in each is compared with the saved world and with what the agent was given.
 - **Check these 10**: ten verdicts, always the same ones, to check by hand.
 
-A click on an agent or a trait opens the judge's reasons, quotes and times. The page only reads the saved answers (`runs/judge/<run>.db`). Grading costs money, so it is only started in the terminal. Everything at once, for a finished run:
+The page only reads the saved answers (`runs/judge/<run>.db`). Grading costs money, so it is only started in the terminal. Everything at once, for a finished run:
 
 ```bash
 python -m judge runs/run4.db --full --look       # free: what is still missing and what it would cost

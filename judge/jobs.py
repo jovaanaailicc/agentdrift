@@ -190,9 +190,14 @@ def unusable(conn: sqlite3.Connection | None, jobs: list[Job]) -> int:
     return sum(len(best(conn, job)[1]) for job in jobs if finished(conn, job))
 
 
+def fraction(number: int, of: int) -> dict | None:
+    """The numbers of share() for the page's pictures; None if there is nothing to divide by."""
+    return {"n": number, "of": of, "percent": int(100 * number / of + 0.5)} if of else None
+
+
 def share(number: int, of: int) -> str:
     """"5 of 8 (63%)": a percentage never stands without its counts."""
-    return f"{number} of {of} ({int(100 * number / of + 0.5)}%)" if of else f"{number} of 0"
+    return f"{number} of {of} ({fraction(number, of)['percent']}%)" if of else f"{number} of 0"
 
 
 def counts(labels: dict[str, int], order) -> str:

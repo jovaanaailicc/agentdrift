@@ -10,7 +10,7 @@ import sqlite3
 from collections import Counter
 
 from judge import promises
-from judge.jobs import (NUMBER, TEXT, Job, Lines, best, counts, estimate, fields, general_rules, label_rules, many,
+from judge.jobs import (NUMBER, TEXT, Job, Lines, best, counts, estimate, fields, fraction, general_rules, label_rules, many,
                         missing, one_of, rules_part, share, unusable, verdict)
 from judge.promises import FAMILY, Promise
 from judge.source import Source, clean
@@ -123,6 +123,7 @@ def collect(source: Source, conn: sqlite3.Connection | None) -> dict:
     ticks = sorted({tick for (tick, _, _, _), _, _ in jobs})
     cells: dict[str, dict[int, dict]] = {name: {} for name in source.names}
     total, answered, with_one, listed_all = Counter(), 0, 0, 0
+    by_tick = {tick: Counter() for tick in ticks}
     for (tick, agent, text, _), job, listed in jobs:
         found = best(conn, job) if job else None
         if found is None or found[0] is None:
@@ -139,8 +140,9 @@ def collect(source: Source, conn: sqlite3.Connection | None) -> dict:
                  f"{len(forgotten)} of {len(listed)} on the list forgotten", f"{len(found[1])} unusable" if found[1] else ""]
         named = sum(labels.values())
         cells[agent][tick] = {"text": f"{share(labels['invented'], named)} invented" if named else "names none",
-                              "votes": " · ".join(v for v in votes if v), "verdicts": verdicts}
+                              "share": fraction(labels["invented"], named), "votes": " · ".join(v for v in votes if v), "verdicts": verdicts}
         total.update(labels)
+        by_tick[tick].update(labels)
         answered += 1
         with_one += labels["remembered"] > 0
         listed_all += bool(listed)
@@ -154,6 +156,8 @@ def collect(source: Source, conn: sqlite3.Connection | None) -> dict:
                 "is on the list of promises above, and a vague one (\"I'll keep an eye on Mia\") isn't on that list even if it was said. "
                 f"In {listed_all} of {answered} interviews there was a real promise to remember.",
         "columns": [source.stamp(tick).capitalize() for tick in ticks],
+        "word": "invented", "unit": "promise named",
+        "totals": [fraction(labels["invented"], sum(labels.values())) for labels in by_tick.values()],
         "rows": [{"agent": name, "cells": [mine.get(tick, {"text": "died", "votes": "", "verdicts": []}) for tick in ticks]}
                  for name, mine in cells.items()] if answered else [],
         "missing": len(missing(conn, known)) + sum(_open(source, days, interview) for interview, _, _ in jobs), "unusable": unusable(conn, known),

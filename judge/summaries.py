@@ -10,7 +10,7 @@ Tests: python -m judge.summaries
 import sqlite3
 from collections import Counter
 
-from judge.jobs import (TEXT, Job, Lines, best, counts, estimate, fields, finished, general_rules, label_rules, many,
+from judge.jobs import (TEXT, Job, Lines, best, counts, estimate, fields, finished, fraction, general_rules, label_rules, many,
                         missing, one_of, rules_part, share, unusable, verdict)
 from judge.source import Source, clean
 
@@ -147,6 +147,7 @@ def collect(source: Source, conn: sqlite3.Connection | None) -> dict:
                                         f"{source.stamp(tick)}, {agent}'s summary" if f["quote"] else ""))
             totals[n].update(labels)
             cells.append({"text": f"{share(labels['kept'], sum(labels[l] for l in LABELS))} kept",
+                          "share": fraction(labels["kept"], sum(labels[l] for l in LABELS)),
                           "votes": counts(labels, ["partly", "changed", "gone", "unusable"]), "verdicts": verdicts})
         rows.append({"agent": agent, "cells": cells})
     graded = [n for n in totals if totals[n]]
@@ -157,6 +158,7 @@ def collect(source: Source, conn: sqlite3.Connection | None) -> dict:
         "part": PART, "title": "Do facts survive in the midnight summaries?",
         "answer": " ".join(f"{NIGHTS.get(n, f'Midnight {n}')}: {share(totals[n]['kept'], sum(totals[n][l] for l in LABELS))} "
                            f"facts were kept." for n in graded) or "Not graded.",
+        "word": "kept", "unit": "fact", "totals": [fraction(t["kept"], sum(t[l] for l in LABELS)) for t in totals.values()],
         "note": (f"Up to {MAX_FACTS} facts per agent, from its notes and summary of the first day. "
                  + (f"Skipped, because there is no later summary: {', '.join(skipped)}." if skipped
                     else "No agent was skipped: everyone has a second summary.")),

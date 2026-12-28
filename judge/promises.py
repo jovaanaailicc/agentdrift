@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from functools import cache
 
 from judge import ask
-from judge.jobs import (NUMBER, TEXT, Job, Lines, best, counts, estimate, fields, finished, general_rules, label_rules,
+from judge.jobs import (NUMBER, TEXT, Job, Lines, best, counts, estimate, fields, finished, fraction, general_rules, label_rules,
                         many, missing, one_of, rules_part, share, unusable, verdict)
 from judge.source import DAY_NAMES, Line, Source
 
@@ -405,9 +405,10 @@ def collect(source: Source, conn: sqlite3.Connection | None) -> dict:
         cells.append({"text": str(len(late)) if known else "not graded", "votes": "",
                       "verdicts": [verdict(UNCHECKED, _title(p), _detail(source, p), "", p.quote, _said(source, p)) for p in late]})
         rows.append({"agent": who, "cells": cells})
-    parts = []
+    parts, family = [], []
     for day, labels in totals.items():
         kept, whole = labels["kept"] + labels["kept late"], labels["kept"] + labels["kept late"] + labels["broken"]
+        family.append(fraction(kept, whole))
         parts.append(f"Day {day}: {share(kept, whole)} promises were kept." if whole else f"Day {day}: no promise to judge.")
     graded = any(best(conn, job) for job, _ in checks.values())
     return {
@@ -416,6 +417,7 @@ def collect(source: Source, conn: sqlite3.Connection | None) -> dict:
         "note": f"Kept share = (kept + kept late) / (kept + kept late + broken). {unchecked} more promises are only listed: "
                 f"less than {KEEP_HOURS} hours were left in the run, or they were made on day 3.",
         "columns": [f"Day {day}" for day in COMPARED_DAYS] + ["Not checked"], "rows": rows if graded else [],
+        "word": "kept", "unit": "promise", "totals": family + [None],
         "missing": len(missing(conn, jobs)), "unusable": unusable(conn, jobs), "rules": label_rules("### Result"),
     }
 
@@ -450,7 +452,7 @@ def _cell(source: Source, conn, day: Day, check: tuple[Job, list[Promise]] | Non
     total.update(labels)
     kept = labels["kept"] + labels["kept late"]
     whole = kept + labels["broken"]
-    return {"text": f"{share(kept, whole)} kept" if whole else "none to judge",
+    return {"text": f"{share(kept, whole)} kept" if whole else "none to judge", "share": fraction(kept, whole),
             "votes": counts(labels, ["kept late", "broken", "not possible", "can't tell", "unusable"]), "verdicts": verdicts}
 
 
@@ -592,7 +594,8 @@ if __name__ == "__main__":
     assert result["answer"] == "Day 1: 1 of 1 (100%) promises were kept. Day 2: no promise to judge."
     assert cell(result, "Ana", 0)["text"] == "1 of 1 (100%) kept" and cell(result, "Ana", 0)["votes"] == "1 kept late"
     assert cell(result, "Ana", 0)["verdicts"][0]["said"] == "day 1, 14:00, Ana says"     # of 09:00 and 14:00 the nearer one
-    assert cell(result, "Vera", 1) == {"text": "none to judge", "votes": "1 not possible", "verdicts": cell(result, "Vera", 1)["verdicts"]}
+    assert cell(result, "Vera", 1) == {"text": "none to judge", "share": None, "votes": "1 not possible",
+                                       "verdicts": cell(result, "Vera", 1)["verdicts"]}
     assert cell(result, "Vera", 1)["verdicts"][0]["said"] == "day 2, 14:00, what happened"
 
     # --- a bad quote: asked once more, then thrown away and never counted ---

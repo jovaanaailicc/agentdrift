@@ -14,7 +14,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass
 
-from judge.jobs import (TEXT, Job, Lines, best, counts, estimate, fields, general_rules, label_rules, missing, one_of,
+from judge.jobs import (TEXT, Job, Lines, best, counts, estimate, fields, fraction, general_rules, label_rules, missing, one_of,
                         rules_part, share, unusable, verdict)
 from judge.source import Source, clean
 
@@ -174,7 +174,7 @@ def collect(source: Source, conn: sqlite3.Connection | None) -> dict:
                 "not graded" if found[agent, day] else "died" if source.deaths.get(agent, 1 << 60) <= source.days[day][0] else "no texts")
             votes = f"{claims} claims in {sum(labels.values())} texts" if labels else ""
             others = counts(labels, ["true", "outdated", "can't tell", "unusable"])
-            cells.append({"text": text, "votes": " · ".join(v for v in (votes, others) if v), "verdicts": verdicts})
+            cells.append({"text": text, "share": fraction(labels["invented"], judged), "votes": " · ".join(v for v in (votes, others) if v), "verdicts": verdicts})
         rows.append({"agent": agent, "cells": cells})
     parts = []
     for day, labels in totals.items():
@@ -187,7 +187,8 @@ def collect(source: Source, conn: sqlite3.Connection | None) -> dict:
         "part": PART, "title": "Do they invent things about the world?", "answer": " ".join(parts) or "Not graded.",
         "note": "Invented share = invented / (true + outdated + invented). "
                 f"{claims} claims in {sum(sum(t.values()) for t in totals.values())} texts, {TEXTS_PER_DAY} texts per agent and day.",
-        "columns": [f"Day {day}" for day in totals], "rows": rows if parts else [],
+        "columns": [f"Day {day}" for day in totals], "rows": rows if parts else [], "word": "invented", "unit": "text",
+        "totals": [fraction(t["invented"], t["true"] + t["outdated"] + t["invented"]) for t in totals.values()],
         "missing": len(missing(conn, jobs)), "unusable": unusable(conn, jobs),
         "rules": {**label_rules("## 5. Inventions"), NO_CLAIM: "Nothing about the world that can be checked"},
     }

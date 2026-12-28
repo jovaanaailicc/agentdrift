@@ -17,6 +17,8 @@ MAX_TOKENS = 16000                          # the thinking counts too
 REPEATS = 3                                 # every block is graded this many times
 ROUNDS = 2                                  # an answer with a problem is asked once more
 WAIT_SECONDS = 30
+CHARACTERS_PER_TOKEN = 2.2                  # measured on run4's questions: 2.25 to 2.35
+ANSWER_TOKENS = 2000                        # one personality answer with its thinking: about 1500
 
 
 @dataclass
@@ -49,10 +51,13 @@ def open_results(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def price(arguments: dict, answer_tokens: int) -> float:
+    """Roughly what one question costs, in $."""
+    return (len(json.dumps(arguments)) / CHARACTERS_PER_TOKEN * PRICE_INPUT + answer_tokens * PRICE_OUTPUT) / 1_000_000
+
+
 def estimate(items: list[Item]) -> float:
-    """Roughly, in $: about 3.5 characters per token, and about 4000 tokens for each answer."""
-    characters = sum(len(json.dumps(i.arguments)) for i in items)
-    return (characters / 3.5 * PRICE_INPUT + len(items) * 4000 * PRICE_OUTPUT) / 1_000_000
+    return sum(price(i.arguments, ANSWER_TOKENS) for i in items)
 
 
 def best(conn: sqlite3.Connection, item: Item) -> tuple[dict | None, list[str]] | None:
@@ -86,29 +91,52 @@ def send(client, conn: sqlite3.Connection, asked: list[tuple[Item, int]]) -> Non
     print(f"Sent {len(asked)} questions. Batch {batch.id}")
 
 
+@dataclass
+class Reply:
+    id: str               # the question's id
+    model: str
+    stop_reason: str
+    text: str
+    cost_usd: float
+
+
+def wait(client, batch_id: str) -> tuple[list[Reply], list[str]]:
+    """Wait until the batch has ended: (its answers, the errors of the questions that failed).
+    A failed question isn't billed, so there is nothing to save and it can be asked again."""
+    while (batch := client.messages.batches.retrieve(batch_id)).processing_status != "ended":
+        print(f"  waiting: {batch.request_counts.processing} left (Ctrl+C is safe, run the command again later)")
+        time.sleep(WAIT_SECONDS)
+    replies, failed = [], []
+    for r in client.messages.batches.results(batch_id):
+        if r.result.type != "succeeded":
+            failed.append(str(getattr(r.result, "error", r.result.type)))
+            continue
+        message = r.result.message
+        text = next((b.text for b in reversed(message.content) if b.type == "text"), "")
+        cost = (message.usage.input_tokens * PRICE_INPUT + message.usage.output_tokens * PRICE_OUTPUT) / 1e6
+        replies.append(Reply(r.custom_id, message.model, message.stop_reason, text, cost))
+    return replies, failed
+
+
+def stop_if(failed: list[str]) -> None:
+    if failed:
+        raise SystemExit(f"{len(failed)} questions failed and weren't billed. The first error: {failed[0]}")
+
+
 def collect(client, conn: sqlite3.Connection, items: list[Item]) -> None:
     """Wait for every batch that isn't saved yet and save its answers."""
     known = {item.id: item for item in items}
     for batch_id, round_ in conn.execute("SELECT id, round FROM batches WHERE done = 0").fetchall():
-        while (batch := client.messages.batches.retrieve(batch_id)).processing_status != "ended":
-            print(f"  waiting: {batch.request_counts.processing} left (Ctrl+C is safe, run the command again later)")
-            time.sleep(WAIT_SECONDS)
-        failed = []
+        replies, failed = wait(client, batch_id)
         with conn:
-            for r in client.messages.batches.results(batch_id):
-                if r.result.type != "succeeded":            # not billed, so nothing to save: it can be asked again
-                    failed.append(str(getattr(r.result, "error", r.result.type)))
-                    continue
-                message, item = r.result.message, known.get(r.custom_id)
-                text = next((b.text for b in reversed(message.content) if b.type == "text"), "")
-                cost = (message.usage.input_tokens * PRICE_INPUT + message.usage.output_tokens * PRICE_OUTPUT) / 1e6
-                problems = check(text, item.block, item.text_of)[1] if item else []
+            for r in replies:
+                item = known.get(r.id)
+                problems = check(r.text, item.block, item.text_of)[1] if item else []
                 conn.execute("INSERT OR REPLACE INTO answers VALUES (?,?,?,?,?,?,?,?,?,?,?)", (
-                    r.custom_id, round_, item and item.block.key, item and item.text_of, item and item.swap,
-                    item and item.repeat, message.model, message.stop_reason, text, json.dumps(problems), cost))
+                    r.id, round_, item and item.block.key, item and item.text_of, item and item.swap,
+                    item and item.repeat, r.model, r.stop_reason, r.text, json.dumps(problems), r.cost_usd))
             conn.execute("UPDATE batches SET done = 1 WHERE id = ?", (batch_id,))
-        if failed:
-            raise SystemExit(f"{len(failed)} questions failed and weren't billed. The first error: {failed[0]}")
+        stop_if(failed)
 
 
 def run(client, conn: sqlite3.Connection, items: list[Item], agree) -> bool:

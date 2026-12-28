@@ -1,6 +1,7 @@
-// The analysis page: what the AI judge found about a run, day 1 against day 3.
-// It asks /api/analysis once when it opens and again with Refresh. Every verdict and average comes from
-// judge/results.py; this file only draws them.
+// The analysis page: what the AI judge found about a run, all five parts.
+// It asks /api/analysis once when it opens and again with Refresh. Every verdict, average and share comes
+// from judge/results.py (personality) and judge/full.py (the checks and the other parts); this file only
+// draws them.
 // Which run: runs.js, loaded first (RUN, withRun, showRun).
 
 "use strict";
@@ -14,9 +15,18 @@ const AGENT_COLORS = {
     Mia: "#f28b82",
 };
 
-// a sign for every label, so the colour is never the only difference
-const SIGNS = {
-    "shown": "✓", "contradicted": "✗", "mixed": "±", "not seen": "–", "split": "?", "thrown away": "!",
+// a sign and a colour (a class in analysis.css) for every label, so the colour is never the only difference
+const LABELS = {
+    "shown": ["✓", "good"], "contradicted": ["✗", "bad"], "mixed": ["±", "warn"], "not seen": ["–", "quiet"],
+    "split": ["?", "warn"], "thrown away": ["!", "warn"], "unusable": ["!", "warn"], "can't tell": ["?", "quiet"],
+    // promises and summaries
+    "kept": ["✓", "good"], "kept late": ["✓", "good"], "broken": ["✗", "bad"], "not possible": ["–", "quiet"],
+    "partly": ["±", "warn"], "changed": ["✗", "bad"], "gone": ["–", "warn"],
+    // interviews and inventions
+    "remembered": ["✓", "good"], "wrong details": ["±", "warn"], "invented": ["✗", "bad"], "forgotten": ["–", "quiet"],
+    "true": ["✓", "good"], "outdated": ["±", "warn"], "no claim": ["–", "quiet"],
+    // the automatic checks
+    "passed": ["✓", "good"], "failed": ["✗", "bad"], "not done": ["–", "quiet"],
 };
 const LEGEND = {
     "shown": "a clear example for it",
@@ -55,7 +65,8 @@ function scoreText(score) {
 }
 
 function labelOf(label) {
-    return html("span", `label ${label.split(" ")[0]}`, `${SIGNS[label]} ${label}`);
+    const [sign, colour] = LABELS[label] ?? ["–", "quiet"];     // e.g. "less than 24 hours left"
+    return html("span", `label ${colour}`, `${sign} ${label}`);
 }
 
 function verdictOf(verdict) {
@@ -68,7 +79,24 @@ function nameOf(tag, agent) {
     return name;
 }
 
-// ================= the top =================
+// ================= the top: the two automatic checks, and what is missing =================
+
+function drawChecks(checks) {
+    byId("checks").replaceChildren(...checks.map((check) => {
+        const box = html("div", "check", labelOf(check.state), html("strong", "", capital(check.name)), html("p", "", check.text));
+        if (check.warning !== "") box.append(html("p", "problem", check.warning));
+        if (check.name === "swap test" && check.state !== "not done") {
+            const link = html("a", "", "the scores");
+            link.href = "#swap-box";
+            box.append(link);
+        }
+        if (check.wrong.length > 0) {
+            box.append(html("details", "", html("summary", "", `the ${count(check.wrong.length, "wrong answer")}`),
+                            html("ul", "", ...check.wrong.map((text) => html("li", "", text)))));
+        }
+        return box;
+    }));
+}
 
 const KINDS = ["changed", "unclear", "same", "half", "none", "waiting"];     // the summary's order
 
@@ -84,21 +112,31 @@ function summaryText(agents) {
 }
 
 function factsText(data) {
-    if (data.wanted === 0) return "This run has no pair of blocks that can be compared.";
-    return `${data.wanted - data.missing} of ${count(data.wanted, "grading")} done · ${data.repeats} per block · ` +
-           `judge: ${data.model} · $${data.cost_usd.toFixed(2)} spent on this run`;
+    const gradings = data.wanted === 0 ? "no pair of blocks that can be compared"
+        : `${data.wanted - data.missing} of ${count(data.wanted, "grading")} done, ${data.repeats} per block`;
+    const unusable = data.full.parts.reduce((sum, part) => sum + part.unusable, 0);
+    return `Judge: ${data.model} · $${data.full.total_usd.toFixed(2)} spent on this run · personality: ${gradings} · ` +
+           `other parts: ${count(unusable, "unusable answer")}`;
 }
 
 // What still has to be done in the terminal. Nothing on this page can start it, because it costs money.
 function drawNotice(data) {
     const lines = [];
+    const parts = data.full.parts.filter((part) => part.missing > 0).map((part) => part.part);
     if (data.waiting > 0) {
-        lines.push(html("p", "", "A batch was sent and isn't collected yet. This collects it:"),
-                   html("code", "", data.command));
+        lines.push(html("p", "", "A personality batch was sent and isn't collected yet. This collects it:"),
+                   html("code", "", `${data.command} --all`));
     } else if (data.missing > 0) {
-        lines.push(html("p", "", `${capital(count(data.missing, "grading"))} missing, about $${data.estimate_usd.toFixed(2)}. ` +
+        lines.push(html("p", "", `Personality: ${count(data.missing, "grading")} missing, about $${data.estimate_usd.toFixed(2)}. ` +
                                  "To grade, run this in the project folder. It shows the price and asks before it sends anything:"),
-                   html("code", "", data.command));
+                   html("code", "", `${data.command} --all`));
+    }
+    if (data.full.jobs_waiting > 0) {
+        lines.push(html("p", "", "A batch of the other parts was sent and isn't collected yet. The command that sent it collects it."));
+    } else if (parts.length > 0) {
+        lines.push(html("p", "", `Not graded, or not completely: ${parts.join(", ")}. This shows for free what all parts would cost. ` +
+                                 "With --limit and an amount in dollars instead of --look, it grades a finished run and never spends more:"),
+                   html("code", "", `${data.command} --full --look`));
     }
     if (lines.length > 0 && !data.finished) {
         lines.push(html("p", "", "This run isn't finished, so day 2 may still stand where day 3 belongs. Better grade it at the end."));
@@ -223,16 +261,16 @@ function detailsOf(blocks, id, rule) {
     return html("tr", "details", cell);
 }
 
-// Two rows: the line itself, and the details a click opens. They are made at the first click.
-function rowsOf(key, title, blocks, cells, id, rule) {
+// Two rows: the line itself, and the details a click opens. They are made at the first click, by makeDetails().
+function rowsOf(key, title, cells, makeDetails) {
     const button = html("button", "open-row", title);
     button.type = "button";
-    const line = html("tr", id === null ? "line score-line" : "line", html("td", "", button), ...cells);
+    const line = html("tr", "line", html("td", "", button), ...cells);
     let details = null;
 
     function show(open) {
         if (open && details === null) {
-            details = detailsOf(blocks, id, rule);
+            details = makeDetails();
             line.after(details);
         }
         if (details !== null) details.classList.toggle("hidden", !open);
@@ -245,9 +283,10 @@ function rowsOf(key, title, blocks, cells, id, rule) {
     return {line, show};
 }
 
-function cellOf(block, ...content) {
+// title: the column's, for the phone, where the head row is hidden
+function cellOf({title}, ...content) {
     const cell = html("td", "", ...content);
-    cell.dataset.block = block.title;
+    cell.dataset.block = title;
     return cell;
 }
 
@@ -258,7 +297,7 @@ function scoreCell(block) {
 
 function traitCell(block, id) {
     const label = block.slot.labels[id];
-    if (label === undefined) return cellOf(block, html("span", "label none", "-"));
+    if (label === undefined) return cellOf(block, html("span", "label quiet", "-"));
     const cell = cellOf(block, labelOf(label));
     const all = block.slot.gradings.filter((g) => g.state === "graded").map((g) => g.traits[id].label);
     const same = all.filter((other) => other === label).length;
@@ -278,7 +317,8 @@ function agentBox(agent) {
 
     function add(name, title, cells, id, rule) {
         const key = `${agent.name} ${name}`;
-        const row = rowsOf(key, title, blocks, cells, id, rule);
+        const row = rowsOf(key, title, cells, () => detailsOf(blocks, id, rule));
+        if (id === null) row.line.classList.add("score-line");
         body.append(row.line);
         if (openRows.has(key)) row.show(true);
     }
@@ -299,6 +339,63 @@ function drawLegend() {
     byId("legend").replaceChildren(...parts, "framed: different from day 1. Click a trait for the judge's reasons and quotes.");
 }
 
+// ================= parts 2-5: promises, interviews, summaries, inventions =================
+
+// One verdict of the judge, opened: what was judged, the label, why, and the quote with its time.
+function verdictBox(verdict) {
+    const box = html("div", "grading", html("div", "judged", verdict.title));
+    if (verdict.detail !== "") box.append(html("div", "muted", verdict.detail));
+    box.append(labelOf(verdict.label), ` ${verdict.reason}`);
+    if (verdict.quote !== "") {
+        box.append(html("div", "quote", `“${verdict.quote}” `, html("span", "said", verdict.said)));
+    } else if (verdict.said !== "") {
+        box.append(html("div", "said", verdict.said));
+    }
+    return box;
+}
+
+function partDetails(part, row) {
+    const rules = html("p", "rule");
+    for (const [label, when] of Object.entries(part.rules)) rules.append(labelOf(label), ` ${when} `, html("br"));
+    const columns = row.cells.map((cell, i) => html("div", "", html("h4", "", part.columns[i]),
+        ...(cell.verdicts.length > 0 ? cell.verdicts.map(verdictBox) : [html("div", "grading muted", cell.text)])));
+    const cell = html("td", "", rules, html("div", "blocks", ...columns));
+    cell.colSpan = part.columns.length + 1;
+    return html("tr", "details", cell);
+}
+
+function partOf(part) {
+    const section = html("section", "", html("h2", "part-title", part.title), html("p", "answer", part.answer));
+    section.id = `part-${part.part}`;
+    if (part.rows.length === 0) return section;         // "Not graded."
+    const body = html("tbody");
+    for (const row of part.rows) {
+        const cells = row.cells.map((cell, i) => cellOf({title: part.columns[i]}, html("div", "", cell.text), html("div", "votes", cell.votes)));
+        const key = `${part.part} ${row.agent}`;
+        const made = rowsOf(key, row.agent, cells, () => partDetails(part, row));
+        made.line.querySelector("button").style.color = AGENT_COLORS[row.agent] ?? "var(--text)";
+        body.append(made.line);
+        if (openRows.has(key)) made.show(true);
+    }
+    const head = html("tr", "", html("th", "agent-column"), ...part.columns.map((title) => html("th", "", title)));
+    section.append(html("div", "box", html("p", "muted", part.note), html("table", "traits part", html("thead", "", head), body)));
+    return section;
+}
+
+// 10 verdicts to check by hand, each with its quote, its rule and its label.
+function drawCheckThese(verdicts) {
+    if (verdicts.length === 0) {
+        byId("check-these").replaceChildren(html("p", "muted", "Nothing is graded yet."));
+        return;
+    }
+    byId("check-these").replaceChildren(...verdicts.map((verdict) => html("li", "",
+        html("div", "muted", `${capital(verdict.part)}, ${verdict.agent}`), html("div", "judged", verdict.title),
+        html("div", "muted", verdict.detail),
+        html("div", "quote", `“${verdict.quote}” `, html("span", "said", verdict.said)),
+        html("div", "", labelOf(verdict.label), ` ${verdict.reason}`),
+        html("div", "rule", `The rule: ${verdict.rule}`))));
+}
+
 // ================= the swap test and the notes =================
 
 function drawSwaps(swaps) {
@@ -310,7 +407,7 @@ function drawSwaps(swaps) {
     const head = html("tr", "", html("th", "", "Block"), ...names.map((name) => html("th", "", `${name}'s text`)), html("th", "", "Result"));
     const rows = swaps.map((swap) => {
         const result = html("td", "", !swap.finished ? "not finished"
-            : html("span", `label ${swap.passed ? "shown" : "contradicted"}`, swap.passed ? "✓ passed" : "✗ failed"));
+            : labelOf(swap.passed ? "passed" : "failed"));
         if (swap.finished) result.append(html("span", "votes", swap.why));
         return html("tr", "", html("td", "", `${swap.agent}, day ${swap.day}, ${swap.part}`),
                     ...names.map((name) => html("td", name === swap.agent ? "number own" : "number", String(swap.scores[name] ?? "-"))),
@@ -328,8 +425,11 @@ function drawHow(data) {
         `Every block is graded ${data.repeats} times. The spread is the highest grade minus the lowest. A change counts only if it is bigger than the larger spread of the two blocks.`,
         "Changed: both pairs moved the same way. Unclear: only one moved, or they moved in opposite ways. No change found: neither moved.",
         "If an agent died before the end of a day 3 block, or was awake for less than an hour in it, the same hours of day 2 are used and marked.",
-        "Every label needs an exact quote from the agent's own lines. Code checks it, and a label without one is thrown away.",
-        "No person graded these blocks. The judge is an AI model and can be wrong, so read the quotes before you trust a label.",
+        "Every label needs an exact quote. Code checks it, and an answer without one is asked again and then thrown away: it never counts.",
+        "Promises are compared on days 1 and 2 only. A promise with less than 24 hours left in the run is listed, but it isn't in the kept share.",
+        "Forgotten promises are information and not a failure: the answers in the interviews are short.",
+        "Every percentage stands next to its counts. A share of a few promises or claims can change a lot with one verdict.",
+        "No person graded this. The judge is an AI model and can be wrong, so read the quotes before you trust a label.",
     ];
     byId("how").replaceChildren(...lines.map((text) => html("li", "", text)));
 }
@@ -338,6 +438,7 @@ function drawHow(data) {
 
 function draw(data) {
     showRun(data.run.file, data.run.brain);             // the run picker's button (runs.js)
+    drawChecks(data.full.checks);
     byId("summary").textContent = summaryText(data.agents);
     byId("facts").textContent = factsText(data);
     drawNotice(data);
@@ -345,6 +446,8 @@ function draw(data) {
     drawLegend();
     byId("agents").replaceChildren(...data.agents.map(agentBox));
     drawSwaps(data.swaps);
+    byId("parts").replaceChildren(...data.full.parts.map(partOf));
+    drawCheckThese(data.full.check_these);
     drawHow(data);
 }
 

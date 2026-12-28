@@ -191,7 +191,7 @@ Answers are short, so report "forgotten" as information and not as a failure. Th
 
 ## 5. Inventions
 
-**Sample:** 20 texts per agent per day, chosen at random by code with a fixed seed, from reasons, spoken lines and notes. If fewer than 10 of them hold a claim, take more in the same random order.
+**Sample:** 10 texts per agent per day (not 20, to save money), chosen at random by code with a fixed seed, from reasons, spoken lines and notes. Nothing a fallback decided. No extra texts are drawn when few of them hold a claim; the page shows how many claims there were.
 
 **A claim** is something said about the world that can be checked: what is where, how much there is, who did what. Stories, plans, wishes, feelings and questions aren't claims. Judge the first claim in each text; if there is none, write "no claim".
 

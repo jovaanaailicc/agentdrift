@@ -17,7 +17,7 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 16px;
-    margin-top: 18px;
+    margin: 18px 0 12px;
 }
 h1 {
     margin: 0;
@@ -30,8 +30,18 @@ h1 {
     font-size: 18px;
     font-weight: 600;
 }
-#main > div > h2 {                  /* "Trait by trait" stands between the boxes */
-    margin-top: 28px;
+#main .part-title {                 /* one question per part; its answer is under it */
+    margin-top: 44px;
+    font-size: 21px;
+    text-wrap: balance;
+}
+#main .answer {
+    font-size: 17px;
+}
+#traits-title {
+    margin: 28px 0 4px;
+    font-size: 18px;
+    font-weight: 600;
 }
 #main p {
     margin: 0 0 10px;
@@ -54,10 +64,6 @@ h1 {
     opacity: 0.5;
     cursor: default;
 }
-#summary {
-    margin-top: 6px !important;
-    font-size: 18px;
-}
 #message {
     margin-top: 8px !important;
 }
@@ -70,6 +76,32 @@ h1 {
 #analysis-page .box {
     margin-bottom: 14px;
     padding: 16px 18px;
+}
+.check {                            /* one automatic check */
+    padding: 10px 0;
+    border-top: 1px solid var(--border);
+}
+.check strong {
+    margin-left: 10px;
+    font-weight: 600;
+}
+#main .check p {
+    margin: 2px 0;
+}
+.check .problem {
+    color: var(--bad);
+    font-weight: 600;
+}
+.check a,
+.check summary {
+    color: var(--accent);
+    font-size: 14px;
+    cursor: pointer;
+}
+.check ul {
+    margin: 4px 0 0;
+    padding-left: 20px;
+    font-size: 14px;
 }
 #notice {
     border-left: 3px solid var(--warn);
@@ -298,13 +330,10 @@ h1 {
 .label {
     white-space: nowrap;
 }
-.label.shown { color: var(--good); }
-.label.contradicted { color: var(--bad); }
-.label.mixed,
-.label.split,
-.label.thrown { color: var(--warn); }
-.label.not,
-.label.none { color: var(--muted); }
+.label.good { color: var(--good); }
+.label.bad { color: var(--bad); }
+.label.warn { color: var(--warn); }
+.label.quiet { color: var(--muted); }
 .moved .label {                     /* another label than on day 1 */
     padding: 1px 6px;
     margin-left: -7px;
@@ -380,6 +409,40 @@ h1 {
 .around .quoted {
     border-left-color: var(--accent);
     color: var(--text);
+}
+
+/* ---------- parts 2-5: a row per agent, a column per day ---------- */
+.traits .agent-column {
+    width: 16%;
+}
+.part .open-row {
+    font-weight: 600;
+}
+.part .votes {                      /* under the share, and it may be long */
+    margin-left: 0;
+    white-space: normal;
+}
+.judged {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+#check-these {
+    margin: 0;
+    padding-left: 26px;
+}
+#check-these li {
+    padding: 10px 0;
+    overflow-wrap: anywhere;
+}
+#check-these li + li {
+    border-top: 1px solid var(--border);
+}
+#check-these .label {
+    font-weight: 600;
+}
+#check-these .rule {
+    font-size: 14px;
+    color: var(--muted);
 }
 
 /* ---------- the swap test ---------- */

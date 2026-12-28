@@ -50,6 +50,15 @@ Open http://127.0.0.1:5000/metrics (or click **Metrics** in the page's header) f
 
 Open http://127.0.0.1:5000/review (or click **Agent review**) for one card per agent: what it is doing, its hunger, energy and social with the time each last changed, and what changed its numbers or its food in the last 3, 6 or 12 village hours, newest first. For a dead agent these are the hours before its death, however long ago it died, and the impossible actions it tried are listed too. A need gets a line whenever it reaches a whole number. Speech, walks, reasons and notes are left out. The page follows a live run (every 3 s).
 
+Open http://127.0.0.1:5000/analysis (or click **Analysis**) after the run for what the AI judge found (`judge/`, rules in `judge/rules.md`): each agent's personality score on day 1 and day 3, morning and evening, whether the change is bigger than the spread of the gradings, and every trait's label with the judge's reason, its quote and the lines around it. The page only reads the saved answers (`runs/judge/<run>.db`). Grading costs money, so it is only started in the terminal, which shows the price and asks first:
+
+```bash
+python -m judge runs/run3.db --all          # every block the comparison needs (up to 20, 3 gradings each)
+python -m judge runs/run3.db --all --look   # free: only saves the blocks as text and shows the price
+```
+
+If an agent died before the end of a day 3 block or was awake for less than an hour in it, the same hours of day 2 are used and marked. An answer saved with older rules is never shown, only counted.
+
 The server only reads the run file. Its own request log is at http://127.0.0.1:5000/api/server-logs.
 
 ## interviews
@@ -184,7 +193,15 @@ metrics/
   memory.py        notes, repeated mistakes
   collect.py       every measurement as one JSON for the /metrics page
   sample.py        test runs for the metrics tests (the real rules, no model)
-static/            the web pages: index.html, style.css, app.js (live page); metrics.html, metrics.css, metrics.js (/metrics); review.html, review.css, review.js (/review); runs.js (the run picker)
+judge/
+  __main__.py      python -m judge: grades a run with the AI judge (asks before it sends anything)
+  rules.md         the judge's rules and trait lists
+  rules.py         the question and the check of the answer
+  blocks.py        one 4-hour block of one agent as text
+  ask.py           sends the questions as a batch, saves the answers in runs/judge/
+  report.py        the trial's own HTML page, the swap test's result
+  results.py       pairs, spread and verdicts for the /analysis page
+static/            the web pages: index.html, style.css, app.js (live page); metrics.html, metrics.css, metrics.js (/metrics); review.html, review.css, review.js (/review); analysis.html, analysis.css, analysis.js (/analysis); runs.js (the run picker)
 runs/              run databases (not committed)
 ```
 
@@ -208,6 +225,8 @@ python -m metrics.memory
 python -m metrics.sample
 python -m metrics.collect
 python -m metrics --test
+python -m judge --test
+python -m judge.results
 ```
 
 Note: `python -m sim.llm` makes **3 real API calls** (it needs the key and costs a little). `sim.situation` and `sim.ai_brain` partly need the key too.

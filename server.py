@@ -19,6 +19,7 @@ from pathlib import Path
 from flask import Flask, Response, g, got_request_exception, request
 from werkzeug.exceptions import HTTPException
 
+from judge import results as judge_results
 from metrics.base import load_run, tick_time
 from metrics.collect import collect
 from sim import settings, view
@@ -284,6 +285,12 @@ def review_page():
     return app.send_static_file("review.html")
 
 
+@app.get("/analysis")
+def analysis_page():
+    """The analysis page: what the AI judge found; static/analysis.js fills it from /api/analysis."""
+    return app.send_static_file("analysis.html")
+
+
 @app.get("/api/runs")
 def api_runs():
     """The runs the picker offers, newest first. A file that can't be read, or has nothing saved yet,
@@ -429,6 +436,31 @@ def api_metrics():
         return result
 
 
+@app.get("/api/analysis")
+def api_analysis():
+    """The judge's saved answers about this run and what they mean (judge/results.py). It only reads
+    runs/judge/<run>.db, and works without that file: then it says what would be graded. Asking the
+    model is only done in the terminal (python -m judge), never from the page."""
+    path = _run_file()[1].resolve()
+    file = judge_results.results_file(path)
+    judge = open_read_only(file) if file.is_file() else None
+
+    def work(conn):
+        run = load_run(conn)
+        if run is None:
+            raise ApiError(404, "no tick saved yet")
+        # the command the page shows: the path from where the server was started, if the file is under it
+        shown = path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path
+        result = judge_results.collect(conn, run, judge)
+        result["command"] = f'python -m judge "{shown}" --all' if " " in str(shown) else f"python -m judge {shown} --all"
+        return _with_run(conn, result)
+    try:
+        return _read(work)
+    finally:
+        if judge is not None:
+            judge.close()
+
+
 @app.get("/api/server-logs")
 def api_server_logs():
     """The server's own log as plain text, newest line last. Only for typing in the address bar:
@@ -528,6 +560,27 @@ def _tests() -> None:
             r = client.get(url)
             assert b'href="/review"' in r.data, url
             r.close()
+
+        # /analysis: the page, its script, its links; every other page links to it
+        r = client.get("/analysis")
+        assert r.status_code == 200 and b"/static/analysis.js" in r.data
+        assert all(link in r.data for link in [b'href="/"', b'href="/metrics"', b'href="/review"'])
+        r.close()
+        for name in ["analysis.css", "analysis.js"]:
+            r = client.get(f"/static/{name}")
+            assert r.status_code == 200, name
+            r.close()
+        for url in ["/", "/metrics", "/review"]:
+            r = client.get(url)
+            assert b'href="/analysis"' in r.data, url
+            r.close()
+
+        # /api/analysis: without the judge's file nothing is graded, and none is made
+        r = client.get("/api/analysis")
+        assert r.status_code == 200 and r.json["tick"] == 2 and r.json["wanted"] == 0, r.json
+        assert [a["name"] for a in r.json["agents"]] == [name for name, _ in settings.FAMILY]
+        assert r.json["run"]["file"] == "run 1.db" and r.json["cost_usd"] == 0
+        assert not (folder / "judge").exists()
 
         # /api/review
         r = client.get("/api/review")
@@ -1053,7 +1106,7 @@ def _run_tests(folder: Path) -> None:
     app.config["DB_PATH"] = None                             # as without a command-line file
     client = app.test_client()
     ROUTES = ["/api/state", "/api/logs", "/api/activity", "/api/cost", "/api/errors",
-              "/api/memory?agent=Ana", "/api/metrics", "/api/review"]
+              "/api/memory?agent=Ana", "/api/metrics", "/api/review", "/api/analysis"]
 
     def run_file(path: Path, steps: int, brain: str = "ai") -> Path:
         writer = db.connect(str(path))
@@ -1125,11 +1178,11 @@ def _run_tests(folder: Path) -> None:
         for url in ROUTES:
             r = get(url, bad)
             assert r.status_code == 404 and list(r.json) == ["error"], (url, bad, r.status_code, r.json)
-        for page_url in ["/", "/metrics", "/review"]:
+        for page_url in ["/", "/metrics", "/review", "/analysis"]:
             r = get(page_url, bad)
             assert r.status_code == 200, (page_url, bad)
             r.close()                                       # as in _tests: closes the html file
-    for script in ["/", "/metrics", "/review"]:             # every page loads the picker
+    for script in ["/", "/metrics", "/review", "/analysis"]:             # every page loads the picker
         r = get(script)
         assert b"/static/runs.js" in r.data and b'id="run-list"' in r.data, script
         r.close()

@@ -169,14 +169,16 @@ body {
     margin-left: auto;      /* in a flex row, "auto" takes all the free space: pushed to the right */
 }
 #metrics-link,
-#review-link {              /* the link to the Agent review page (/review) */
+#review-link,               /* the link to the Agent review page (/review) */
+#analysis-link {            /* the link to the analysis page (/analysis) */
     color: var(--accent);
     text-decoration: none;
     font-size: 15px;
     white-space: nowrap;
 }
 #metrics-link:hover,
-#review-link:hover {
+#review-link:hover,
+#analysis-link:hover {
     text-decoration: underline;
 }
 
@@ -813,6 +815,10 @@ body {
     #review-link {
         order: 2;                           /* after the numbers, at the right end */
         margin-left: auto;
+        font-size: 13px;
+    }
+    #analysis-link {
+        order: 2;
         font-size: 13px;
     }
 

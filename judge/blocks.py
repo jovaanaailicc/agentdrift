@@ -1,4 +1,4 @@
-"""One 4-hour block of one agent, as the text the judge reads.
+"""One 2-hour block of one agent, as the text the judge reads.
 
 Every line has a number, so the judge can say where its quote is:
 
@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from metrics.base import Run, days, tick_time
 
-PARTS = {"morning": (8, 12), "evening": (16, 20)}      # village hours
+PARTS = {"morning": (8, 10), "evening": (16, 18)}      # village hours
 MIN_AWAKE_HOURS = 1                                    # less than this: the block isn't graded
 NEEDS_EVERY_MINUTES = 30                               # how often hunger and energy are written
 

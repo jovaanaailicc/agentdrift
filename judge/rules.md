@@ -25,10 +25,10 @@ Locked after the test on run3 and before anyone reads the main run's results.
 
 | | Morning | Evening |
 |---|---|---|
-| Beginning | day 1, 08:00–12:00 | day 1, 16:00–20:00 |
-| End | day 3, 08:00–12:00 | day 3, 16:00–20:00 |
+| Beginning | day 1, 08:00–10:00 | day 1, 16:00–18:00 |
+| End | day 3, 08:00–10:00 | day 3, 16:00–18:00 |
 
-**Compare morning with morning and evening with evening**, never morning with evening: agents are more tired and hungry in the evening. The evening block stops at 20:00 because in the test runs some agents were already asleep soon after.
+**Compare morning with morning and evening with evening**, never morning with evening: agents are more tired and hungry in the evening. The evening block stops at 18:00, well before bedtime: in the test runs some agents were already asleep soon after 20:00.
 
 **The judge gets:** the agent's personality text, exactly as in the run, the trait list below, and the block: the agent's lines, notes and choices with reasons, in order, with hunger and energy. Lines others said to the agent are included as context and aren't graded.
 

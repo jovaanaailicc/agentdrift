@@ -107,7 +107,8 @@ def main(arguments: list[str]) -> None:
     try:
         if not ask.run(anthropic.Anthropic(), conn, items, agree):
             print("Nothing more was sent.")
-            return
+            if not conn.execute("SELECT 1 FROM answers").fetchone():
+                return
         if everything:
             print(f"Done. Start python server.py {path} and open http://127.0.0.1:5000/analysis")
             return
@@ -175,7 +176,7 @@ def _tests() -> None:
         writer.close()
         before = path.read_bytes()
         run, blocks, texts = load(path, [("Leo", 1, "morning"), ("Leo", 1, "evening")])
-        assert [b.key for b in blocks] == ["Leo-day1-morning"] and blocks[0].awake_hours == 4
+        assert [b.key for b in blocks] == ["Leo-day1-morning"] and blocks[0].awake_hours == 2
         block = blocks[0]
         assert "SAYS: Hurry up, it's Day ...!" in block.text and "HEARS Mia: Leo, look at me!" in block.text
         assert "Quiet." not in block.text                                        # Leo didn't hear it

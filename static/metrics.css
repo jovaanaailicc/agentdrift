@@ -22,19 +22,16 @@
     --heat-high: #6aa6ff;
 }
 
-/* ---------- top: page tabs, header, section links, day buttons ----------
+/* ---------- top: header, section links, day buttons ----------
    position: sticky = it scrolls with the page until it reaches top: 0, then stays there. */
 #top {
     position: sticky;
     top: 0;
     z-index: 1;                     /* drawn above the cards that scroll under it */
     background: var(--bg);
-    padding: 8px 16px 0;
+    padding: 12px 16px 0;
 }
-#page-tabs {
-    margin-left: -4px;              /* with the next rule: the tabs and the name are exactly where */
-}
-#header {                           /* the other pages have them (this page's sides are 16 px, not 12) */
+#header {                           /* so the name and the tabs are exactly where the other pages have them */
     padding-left: 0;
     padding-right: 0;
 }
@@ -47,6 +44,12 @@
     margin-left: auto;              /* this and everything after it goes to the right end */
     color: var(--muted);
     font-size: 15px;
+}
+#calc-note:empty {                  /* no message: it takes no room, and Refresh goes to the right end */
+    display: none;
+}
+#calc-note:empty + #refresh {
+    margin-left: auto;
 }
 #calc-note.problem {                /* server not reachable, or an error answer */
     color: var(--warn);
@@ -118,7 +121,7 @@
 
 /* ---------- the sections ---------- */
 .section {
-    scroll-margin-top: 150px;       /* a jump stops this far below the window's top, under the sticky #top */
+    scroll-margin-top: 112px;       /* a jump stops this far below the window's top, under the sticky #top */
 }
 .section h2 {
     margin: 22px 0 10px;
@@ -499,6 +502,23 @@
 }
 
 /* ---------- smaller windows ---------- */
+@media (max-width: 1340px) {        /* the numbers in the header get a second row: #top is taller */
+    #refresh {
+        margin-left: auto;          /* the right end of the first row */
+    }
+    #calc {
+        order: 1;                   /* after Refresh */
+        flex: 1 1 100%;
+        column-gap: 16px;
+    }
+    #calc-note {
+        order: 2;
+        margin-left: 0;
+    }
+    .section {
+        scroll-margin-top: 150px;
+    }
+}
 @media (max-width: 1300px) {        /* two cards next to each other */
     .card,
     .card.tall {
@@ -511,9 +531,9 @@
         grid-row: auto;
     }
 }
-@media (max-width: 920px) {         /* the header and the days go to a second row: #top is taller */
+@media (max-width: 920px) {         /* the days go under the section links: taller again */
     .section {
-        scroll-margin-top: 230px;
+        scroll-margin-top: 225px;
     }
 }
 @media (max-width: 820px) {         /* one */
@@ -534,12 +554,9 @@
     #top {
         display: contents;
     }
-    #page-tabs {
-        margin: 8px;
-    }
     #header {
-        margin: 0 8px;
-        padding: 2px 4px;
+        margin: 8px 8px 0;
+        padding: 0 4px 2px;
         border-bottom: none;
     }
     #run-picker {
@@ -555,9 +572,6 @@
         flex: 0 0 100%;
         margin-left: 0;
         font-size: 13px;
-    }
-    #calc-note:empty {                      /* no message: no line */
-        display: none;
     }
     .button {
         padding: 4px 10px;

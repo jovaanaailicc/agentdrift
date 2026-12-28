@@ -2,7 +2,7 @@
    The theme comes from style.css, loaded first by analysis.html. This file only adds what this page needs. */
 
 #analysis-page {
-    padding: 8px 12px 12px;
+    padding: 12px;
 }
 #main {                             /* the header is as wide as the window, like on the other pages */
     max-width: 1216px;

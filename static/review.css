@@ -2,7 +2,7 @@
    The theme comes from style.css, loaded first by review.html. This file only adds what this page needs. */
 
 #review-page {
-    padding: 8px 12px 12px;
+    padding: 12px;
 }
 
 /* ---------- the hours switch and the status ---------- */

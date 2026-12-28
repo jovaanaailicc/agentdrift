@@ -18,12 +18,12 @@
     --sans: system-ui, "Segoe UI", Roboto, sans-serif;      /* the first one the computer has is used */
     --mono: ui-monospace, Consolas, "Cascadia Mono", monospace;
     /* The map's drawing area follows the window's height: the window height minus what the
-       tabs, the header, the state table, the status line and the gaps need (measured: 426 px; 434
-       leaves a little room). clamp(min, preferred, max) keeps it between 300 and 540 px.
-       1920 x 1080 screen (browser window about 950 px high): 516 px.
-       1536 x 864 screen (about 730 px high): 300 px. Either way the whole left part fits.
-       Below about 726 px of window height the map stays 300 px and the state box scrolls. */
-    --map-size: clamp(300px, calc(100vh - 434px), 540px);
+       header, the state table, the status line and the gaps need (measured: 410 px; 420 leaves
+       a little room). clamp(min, preferred, max) keeps it between 300 and 540 px.
+       1920 x 1080 screen (browser window about 950 px high): 530 px.
+       1536 x 864 screen (about 730 px high): 310 px. Either way the whole left part fits.
+       Below about 720 px of window height the map stays 300 px and the state box scrolls. */
+    --map-size: clamp(300px, calc(100vh - 420px), 540px);
     --map-box: calc(var(--map-size) + 26px);   /* + 12 px padding and 1 px border on each side */
 }
 
@@ -46,7 +46,6 @@ body {
    grid-template-areas draws it with names, one string per row, one word per column; a name
    repeated over several cells makes one box cover all of them (like a merged cell):
 
-       tabs    tabs    tabs
        header  header  header
        map     logs    right
        state   state   right      <- state is under map AND logs; right goes down two rows
@@ -61,21 +60,19 @@ body {
        at most 700 px. vw = 1% of the window's width. The logs get what's left, so a wider right
        column means narrower logs: change the 36vw to move that border. */
     grid-template-columns: var(--map-box) minmax(0, 1fr) clamp(380px, 36vw, 700px);
-    /* rows: the tabs' and the header's own heights | exactly the map box (so the logs box, in the same row, is
+    /* rows: the header's own height | exactly the map box (so the logs box, in the same row, is
        just as tall) | everything that's left, for the state | the status line's own height */
-    grid-template-rows: auto auto var(--map-box) minmax(0, 1fr) auto;
+    grid-template-rows: auto var(--map-box) minmax(0, 1fr) auto;
     grid-template-areas:
-        "tabs   tabs   tabs"
         "header header header"
         "map    logs   right"
         "state  state  right"
         "status status status";
     height: 100vh;          /* exactly the window's height: 100% of the viewport height */
     gap: 12px;
-    padding: 8px 12px 12px;
+    padding: 12px;
 }
 
-#page-tabs { grid-area: tabs; }
 #header   { grid-area: header; }
 #map      { grid-area: map; }
 #logs-box { grid-area: logs; }
@@ -89,14 +86,21 @@ body {
     min-height: 0;
 }
 
-/* ---------- header: name, the run, its numbers ---------- */
+/* ---------- header: name, the run, its numbers | the tabs between the pages ---------- */
 #header {
-    display: flex;          /* the children in one row */
+    display: flex;          /* its two parts next to each other */
+    align-items: flex-start;    /* the tabs stay in the name's row, also when the numbers need a second one */
+    gap: 8px 24px;
+    padding: 2px 4px 10px;
+    border-bottom: 2px solid var(--border);     /* the line that separates it from the rest */
+}
+#header-main {              /* the left part: all the width that the tabs leave */
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
     flex-wrap: wrap;        /* a narrow window: what doesn't fit goes to a second row */
     align-items: center;
     gap: 8px 24px;
-    padding: 2px 4px 8px;
-    border-bottom: 2px solid var(--border);     /* the line that separates it from the rest */
 }
 #run-name {
     font-size: 26px;
@@ -104,13 +108,11 @@ body {
 }
 
 /* ---------- the tabs between the pages ----------
-   Four links in one frame, the open page filled. They are the first thing on every page, in the
-   top left corner, so they are always in the same place. */
+   Four links in one frame, the open page filled. In the top right corner of every page. */
 #page-tabs {
+    flex: none;                         /* always as wide as its four tabs */
     display: flex;
     gap: 2px;
-    width: fit-content;                 /* as wide as the four tabs, not as the page */
-    margin-bottom: 8px;                 /* the header is under it */
     padding: 3px;
     background: var(--panel);
     border: 1px solid var(--border);
@@ -130,9 +132,6 @@ body {
     text-decoration: none;
     white-space: nowrap;
     transition: background-color 0.12s, color 0.12s;
-}
-#page > #page-tabs {
-    margin-bottom: -4px;                /* the live page's grid has a 12 px gap: 8 px here too */
 }
 #page-tabs a:hover {
     background: var(--panel-2);
@@ -797,15 +796,21 @@ body {
 }
 .note.not-seen           { opacity: 0.5; }   /* "all notes": not in the notebook, dimmed */
 
+/* narrower than this, the numbers in the header need the icons' room */
+@media (max-width: 1100px) {
+    #page-tabs a::before {
+        display: none;
+    }
+}
+
 /* ---------- narrow laptop window ----------
    Three columns would leave almost no width for the logs (the map and the tabs have minimum widths),
    so the tabs go under the state and the page scrolls. */
 @media (min-width: 801px) and (max-width: 1200px) {
     #page {
         grid-template-columns: var(--map-box) minmax(0, 1fr);
-        grid-template-rows: auto auto var(--map-box) auto auto auto;
+        grid-template-rows: auto var(--map-box) auto auto auto;
         grid-template-areas:
-            "tabs   tabs"
             "header header"
             "map    logs"
             "state  state"
@@ -826,7 +831,6 @@ body {
         grid-template-columns: minmax(0, 1fr);
         grid-template-rows: none;           /* every row as tall as its content */
         grid-template-areas:
-            "tabs"
             "header"
             "status"
             "map"
@@ -838,12 +842,11 @@ body {
         padding: 8px;
     }
 
-    /* the tabs: a line as wide as the screen */
+    /* the tabs: no room next to the name, so a line of their own above it, as wide as the screen */
     #page-tabs {
-        width: auto;
-    }
-    #page > #page-tabs {
-        margin-bottom: 0;                   /* the grid's gap is 8 px here */
+        order: -1;                          /* before #header-main, which has order 0 */
+        flex: 1 1 100%;
+        margin: 0 -4px;                     /* over the header's side padding, to the edges of the boxes */
     }
     #page-tabs a {
         flex: 1 1 auto;                     /* together as wide as the screen, a longer name gets more */
@@ -851,15 +854,16 @@ body {
         padding: 0 4px;
         font-size: 13px;
     }
-    #page-tabs a::before {                  /* no room for the icons */
-        display: none;
-    }
 
     /* header: the name and the run picker, under them the numbers */
     #header {
         position: relative;                 /* the picker's list is as wide as the header */
+        flex-wrap: wrap;
+        padding: 0 4px 6px;
+    }
+    #header-main {
+        flex: 1 1 100%;
         gap: 6px 12px;
-        padding: 2px 4px 6px;
     }
     #run-name {
         font-size: 18px;

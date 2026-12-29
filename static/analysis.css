@@ -1,278 +1,600 @@
 /* agentdrift: the analysis page (/analysis).
-   The theme comes from style.css, loaded first by analysis.html. This file only adds what this page needs. */
+   The theme comes from style.css, loaded first by analysis.html. This file only adds what this page needs.
+   Straight lines and square corners. Colour means only two things here: the thin line at the left is the
+   agent (--agent, set by analysis.js), and the squares and bars are the judge's labels. */
 
+html {
+    scrollbar-gutter: stable;       /* a short view without a scrollbar stands in the same place as a long one */
+}
 #analysis-page {
-    max-width: 1240px;
-    margin: 0 auto;
+    --kept: #4f8069;                /* the squares: calmer than style.css's --good, --warn and --bad, */
+    --partly: #b3914f;              /* and "broken" is the brightest, because that is what one looks for */
+    --broken: #d5625b;
+    --empty: #525965;
+    --hover: color-mix(in srgb, var(--text) 5%, transparent);
     padding: 12px;
+}
+
+/* the header is the same on every page (style.css); here with square corners */
+#analysis-page :is(#page-tabs, #page-tabs a, #run-button, #run-list) {
+    border-radius: 0;
+}
+#analysis-page #page-tabs a[aria-current="page"] {
+    background: var(--panel-2);
+    box-shadow: inset 0 -2px var(--accent);
+    color: var(--text);
+}
+@media (min-width: 801px) {         /* no space around the tabs, but the frame is as big as on the other pages */
+    #analysis-page #page-tabs {
+        gap: 0;
+        padding: 0;
+    }
+    #analysis-page #page-tabs a {
+        padding: 8px 14.5px;
+    }
+}
+
+#body {                             /* the menu | the chosen view */
+    display: grid;
+    grid-template-columns: 190px minmax(0, 1fr);
+    gap: 36px;
+    max-width: 1440px;
+    margin: 18px auto 0;
     font-size: 15px;
     line-height: 1.5;
 }
-#page-links {
-    display: flex;
-    gap: 20px;
-    margin-left: auto;              /* to the right end of the header */
+#main {
+    padding-bottom: 80px;
 }
-#page-links a {
-    margin-left: 0;                 /* style.css pushes #metrics-link right by itself; here the box does */
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 15px;
-    white-space: nowrap;
-}
-#page-links a:hover {
-    text-decoration: underline;
+#main h1, #main h2, #main h3, #main h4, #main p, #main ul, #main dl, #main blockquote {
+    margin: 0;
 }
 
-/* ---------- the top: question, answer in one line, what is missing ---------- */
-#title-row {
+/* ---------- the menu ---------- */
+#menu {
+    position: sticky;
+    top: 18px;
+    align-self: start;
+}
+.menu-group {
+    margin-bottom: 20px;
+}
+.menu-title {
+    padding: 0 12px 4px 15px;       /* over the names: 12 px and the 3 px line */
+    font-size: 13px;
+    color: var(--muted);
+}
+.menu-item {
     display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 16px;
-    margin-top: 18px;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+    padding: 3px 12px;
+    border-left: 3px solid var(--agent, transparent);
+    color: var(--text);
+    text-decoration: none;
 }
-h1 {
-    margin: 0;
-    font-size: 24px;
+.menu-item + .menu-item {
+    margin-top: 1px;
+}
+.menu-item:hover {
+    background: var(--panel);
+}
+.menu-item[aria-current="page"] {
+    background: var(--panel-2);
     font-weight: 600;
-    text-wrap: balance;
 }
-#main h2 {
-    margin: 0 0 4px;
-    font-size: 18px;
+.menu-note {
+    margin-left: auto;
+    font-size: 12px;
+    font-weight: normal;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+/* ---------- the top line: the two automatic checks ---------- */
+#top {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 32px;
+}
+#trust {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 22px;
+    font-size: 14px;
+    color: var(--muted);
+    text-decoration: none;
+}
+#trust:hover .trust-title {
+    color: var(--text);
+    text-decoration: underline;
+}
+#trust.hidden {
+    display: none;
+}
+.trust-warning {
+    flex-basis: 100%;
+    color: var(--bad);
     font-weight: 600;
-}
-#main > div > h2 {                  /* "Trait by trait" stands between the boxes */
-    margin-top: 28px;
-}
-#main p {
-    margin: 0 0 10px;
-    max-width: 85ch;
 }
 #refresh {
-    padding: 5px 12px;
-    background: var(--panel);
+    margin-left: auto;
+    padding: 4px 12px;
+    background: none;
     border: 1px solid var(--border);
-    border-radius: 6px;
     color: var(--muted);
     font: inherit;
     font-size: 14px;
     cursor: pointer;
 }
 #refresh:hover {
+    border-color: var(--muted);
     color: var(--text);
 }
 #refresh:disabled {
     opacity: 0.5;
     cursor: default;
 }
-#summary {
-    margin-top: 6px !important;
-    font-size: 18px;
-}
-#message {
-    margin-top: 8px !important;
-}
 #message.problem {                  /* server not reachable, or an error answer */
     color: var(--warn);
 }
-#content.stale {                    /* the last data stays, a little dimmed */
+#view.stale {                       /* the last data stays, a little dimmed */
     opacity: 0.6;
 }
-#analysis-page .box {
-    margin-bottom: 14px;
-    padding: 16px 18px;
+
+/* ---------- a view's title ---------- */
+.view-title {
+    margin: 14px 0 20px;
 }
-#notice {
-    border-left: 3px solid var(--warn);
+.view-title h1 {
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.3;
+    text-wrap: balance;
 }
-#notice p:last-child {
-    margin-bottom: 0;
+.view-title p {
+    max-width: 78ch;
+    color: var(--muted);
 }
-#notice code {
-    display: block;
-    width: fit-content;
-    max-width: 100%;
-    margin: 6px 0;
-    padding: 6px 10px;
-    background: var(--bg);
-    border-radius: 4px;
-    font-family: var(--mono);
-    overflow-wrap: anywhere;
+.agent-title {
+    padding-left: 14px;
+    border-left: 4px solid var(--agent);
+}
+.agent-name {
+    padding-left: 9px;
+    border-left: 3px solid var(--agent);
 }
 
-/* ---------- the scores: one row per agent, morning | evening ----------
-   A lane is one block: its day, a track from 0 to 10 with the bar and the dot, the numbers. */
-.score-row {
-    display: grid;
-    grid-template-columns: 210px minmax(0, 1fr) minmax(0, 1fr);
-    gap: 4px 32px;
-    padding: 12px 0;
-    border-top: 1px solid var(--border);
+/* ---------- labels and squares: the same everywhere ---------- */
+.square {
+    display: inline-block;
+    flex: none;
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    border: 1px solid transparent;
 }
-.score-row.head {
-    padding: 6px 0 4px;
-    border-top: none;
+.square.good { background: var(--kept); border-color: var(--kept); }
+.square.late { background: color-mix(in srgb, var(--kept) 40%, var(--bg)); border-color: var(--kept); }
+.square.bad { background: var(--broken); border-color: var(--broken); }
+.square.warn {                      /* half full */
+    background: linear-gradient(to top, var(--partly) 50%, transparent 50%);
+    border-color: var(--partly);
+}
+.square.quiet { background: none; border-color: var(--empty); }
+.squares {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+}
+.squares .square {
+    cursor: pointer;
+}
+.squares .square:hover {
+    outline: 2px solid var(--text);
+}
+.label {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    white-space: nowrap;
+}
+.label .square {
+    width: 9px;
+    height: 9px;
+}
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 20px;
+    margin: 14px 0;
+    font-size: 13.5px;
     color: var(--muted);
-    font-size: 14px;
 }
-.score-name a {
-    font-size: 18px;
+
+/* ---------- the overview: agents down, topics across ----------
+   One table with thin lines. Every row is a subgrid: it takes the columns of .matrix, so all cells stand
+   under their topic. */
+.matrix {
+    display: grid;
+    border: 1px solid var(--border);
+    border-top: none;
+}
+.matrix-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    border-top: 1px solid var(--border);
+    border-left: 4px solid var(--agent, transparent);
+}
+.matrix-row.family {
+    background: var(--panel);
+}
+.matrix-name {
+    display: flex;
+    align-items: center;
+    padding: 12px 26px 12px 14px;
+    color: var(--text);
+    font-size: 16px;
     font-weight: 600;
     text-decoration: none;
 }
-.score-name a:hover {
-    text-decoration: underline;
-}
-#main .verdict-text {
-    margin: 2px 0 0;
-    font-size: 14px;
-    color: var(--muted);
-}
-.pair-title {                       /* only on a phone, where the head row is hidden */
-    display: none;
-    font-size: 14px;
-    color: var(--muted);
-}
-.lane {
-    display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) 38px 58px;
-    align-items: center;
-    gap: 10px;
-    min-height: 26px;
-}
-.lane-day {
-    font-size: 13.5px;
-    color: var(--muted);
-    white-space: nowrap;
-}
-.track {
-    position: relative;
-    height: 18px;
-    margin: 0 7px;                  /* half a dot, so 0 and 10 aren't cut off */
-    /* thin lines at 0, 5 and 10 */
-    background:
-        linear-gradient(var(--border), var(--border)) 0 0 / 1px 100% no-repeat,
-        linear-gradient(var(--border), var(--border)) 50% 0 / 1px 100% no-repeat,
-        linear-gradient(var(--border), var(--border)) 100% 0 / 1px 100% no-repeat;
-}
-.range,
-.dot {                              /* analysis.js sets left and width in % */
-    position: absolute;
-    top: 50%;
-}
-.range {
-    height: 4px;
-    margin-top: -2px;
-    border-radius: 2px;
-    background: var(--muted);
-    opacity: 0.6;
-}
-.dot {
-    width: 12px;
-    height: 12px;
-    margin: -6px 0 0 -6px;
-    border-radius: 50%;
-    background: var(--muted);
-    box-shadow: 0 0 0 2px var(--panel);
-}
-.lane.end .range,
-.lane.end .dot {
-    background: var(--accent);
-}
-.lane-score {
-    font-family: var(--mono);
-    font-size: 16px;
-    font-weight: 600;
-    text-align: right;
-}
-.lane-all {                         /* the single gradings */
-    font-family: var(--mono);
-    font-size: 13px;
-    color: var(--muted);
-    white-space: nowrap;
-}
-.lane-text {                        /* instead of the track: why there is nothing */
-    grid-column: 2 / -1;
-    font-size: 14px;
-    color: var(--muted);
-}
-.lane.axis {
-    min-height: 0;
-}
-.axis-numbers {
+.matrix-cell {
     display: flex;
-    justify-content: space-between;
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--muted);
-}
-.pair-note {
-    margin-left: 54px;              /* under the tracks */
-    font-size: 13.5px;
-    color: var(--muted);
-}
-.pair-note.counts {
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    padding: 9px 16px;
+    border-left: 1px solid var(--border);
     color: var(--text);
+    text-decoration: none;
 }
-.pair-note .instead {
-    color: var(--warn);
+a.matrix-name:hover,
+.matrix-cell:hover {
+    background: var(--hover);
 }
-
-/* the verdict next to a name: the word says it, the colour only helps */
-.verdict {
-    display: inline-block;
-    margin-left: 8px;
-    padding: 1px 8px;
-    border: 1px solid var(--border);
-    border-radius: 9px;
-    font-size: 12.5px;
+.matrix-topic {
+    justify-content: flex-start;
+}
+.matrix-title {
+    font-weight: 600;
+}
+.matrix-metric {
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--muted);
+}
+.matrix-cell.empty {
+    align-items: center;
+    color: var(--muted);
+}
+.matrix-topic.empty {
+    align-items: flex-start;
+    padding-inline: 10px;
+}
+.matrix-topic.empty .matrix-title {
+    font-size: 14px;
+    font-weight: normal;
+}
+.mini {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 21px;
+    font-size: 13px;
+}
+.mini-name {
+    flex: none;
+    min-width: 36px;
+    color: var(--muted);
+}
+.mini .bar {
+    flex: 1 1 0;
+    min-width: 30px;
+}
+.mini-number {
+    flex: none;
+    min-width: 58px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.mini-number.none {                 /* nothing was invented */
+    color: var(--muted);
+}
+.mini-number.some {
+    font-weight: 600;
+}
+.mini-text {                        /* a longer reason is cut here; the click shows all of it */
+    overflow: hidden;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.bar {
+    display: flex;
+    gap: 1px;
+    height: 8px;
+}
+.bar span {
+    flex-basis: 0;
+    min-width: 2px;
+}
+.bar .good { background: var(--kept); }
+.bar .late { background: color-mix(in srgb, var(--kept) 60%, var(--bg)); }
+.bar .bad { background: var(--broken); }
+.bar .warn { background: var(--partly); }
+.bar .quiet { background: var(--border); }
+.matrix + .legend .square.warn {    /* under the overview: filled like the bars */
+    background: var(--partly);
+}
+.matrix + .legend .square.quiet {
+    background: var(--border);
+    border-color: var(--border);
+}
+.change {                           /* the answer for one agent: "Changed", "Unclear", "No change found" */
+    font-size: 13.5px;
     font-weight: normal;
     color: var(--muted);
-    white-space: nowrap;
-    vertical-align: 2px;
 }
-.verdict.changed {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: var(--bg);
-    font-weight: 600;
+.change.changed {
+    color: var(--text);
+    font-weight: 700;
 }
-.verdict.unclear,
-.verdict.half {
-    border-color: var(--warn);
-    color: var(--warn);
-}
-.verdict.same {
+.change.unclear, .change.half {
     color: var(--text);
 }
 
-/* ---------- one agent: a table of traits, a click opens the judge's reasons ---------- */
-.agent h3 {
-    margin: 0 0 2px;
-    font-size: 19px;
+/* ---------- one topic: the family's numbers, then a row per agent ---------- */
+.totals {
+    display: flex;
+    flex-wrap: wrap;
+    width: fit-content;
+    margin-bottom: 18px;
+    border: 1px solid var(--border);
+    overflow: hidden;               /* the first box's line, moved out below */
+}
+.total {
+    flex: 1 1 auto;
+    min-width: 172px;
+    margin-left: -1px;
+    padding: 12px 20px;
+    border-left: 1px solid var(--border);
+}
+.total-title, .total-note {
+    font-size: 14px;
+    color: var(--muted);
+}
+.total-number {
+    font-size: 28px;
     font-weight: 600;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+}
+.total-agents {
+    display: flex;
+    gap: 18px;
+    margin-top: 5px;
+    font-size: 16px;
+    font-weight: 600;
+}
+.total-agents .agent-name {
+    line-height: 1.25;
+}
+.caution {
+    margin: 0 0 14px !important;
+    padding: 8px 14px;
+    max-width: 90ch;
+    border-left: 3px solid var(--partly);
+    background: var(--panel);
+    font-size: 14px;
+}
+.rows {
+    border: 1px solid var(--border);
+    border-top: none;
+}
+.row {
+    border-top: 1px solid var(--border);
+    border-left: 4px solid var(--agent);
+    scroll-margin-top: 14px;
+}
+.row-line {
+    display: grid;
+    grid-template-columns: 140px minmax(0, 1fr) 20px;
+    gap: 20px;
+    align-items: start;
+    padding: 14px 20px 16px 16px;
+    cursor: pointer;
+}
+.row-line:not(.empty):hover {
+    background: var(--hover);
+}
+.row.open > .row-line {
+    background: var(--panel);
+}
+.row-line.empty {
+    cursor: default;
+}
+.row-name {
+    display: grid;
+    gap: 2px;
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 17px;
+    font-weight: 600;
+    text-align: left;
+    cursor: inherit;
+}
+.row-cells {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 36px;
+    align-items: start;
+}
+.cell-title {
+    font-size: 13.5px;
+    line-height: 25px;              /* on one line with the name */
+    color: var(--muted);
+}
+.cell-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 10px;
+    margin-bottom: 6px;
+}
+.big {
+    font-size: 20px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.cell-note {
+    font-size: 14px;
+    color: var(--muted);
+}
+.cell-note.counts {
+    color: var(--text);
+    font-weight: 600;
+}
+.cell-days {
+    font-size: 13px;
+    color: var(--muted);
+}
+.cell-warning {
+    font-size: 13px;
+    color: var(--partly);
+}
+.chevron {
+    justify-self: center;
+    font-size: 22px;
+    line-height: 25px;
+    color: var(--muted);
+}
+.row.open .chevron {
+    transform: rotate(90deg);
+}
+
+/* ---------- what a click on a row opens ---------- */
+.row-details {
+    padding: 18px 20px 24px 16px;
+    border-top: 1px solid var(--border);
+}
+.chips {                            /* the labels as one row of buttons that share their lines */
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0 0 18px 1px;
+}
+.chip {
+    margin: 0 0 -1px -1px;
+    padding: 5px 13px;
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+}
+.chip:hover {
+    background: var(--panel);
+    color: var(--text);
+}
+.chip[aria-pressed="true"] {
+    background: var(--panel-2);
+    color: var(--text);
+    font-weight: 600;
+}
+.verdict-columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+    gap: 20px 32px;
+}
+.verdict-column h3 {
+    padding-bottom: 6px;
+    font-size: 15px;
+    font-weight: 600;
+}
+.verdict {
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+}
+.verdict > summary {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 7px 4px;
+    list-style: none;
+    cursor: pointer;
+}
+.verdict > summary::-webkit-details-marker {
+    display: none;
+}
+.verdict > summary:hover {
+    background: var(--panel);
+}
+.verdict > summary .label {
+    flex: none;
+    min-width: 112px;               /* "wrong details", so all titles start at the same place */
+    color: var(--muted);
+}
+.verdict-title {
+    overflow-wrap: anywhere;
+}
+.verdict[open] .verdict-title {
+    font-weight: 600;
+}
+.verdict-body {
+    display: grid;
+    gap: 9px;
+    padding: 2px 6px 16px 4px;
+    max-width: 85ch;
+}
+blockquote {
+    padding-left: 12px;
+    border-left: 1px solid var(--muted);
+    overflow-wrap: anywhere;
+}
+cite {
+    display: block;
+    font-size: 13px;
+    font-style: normal;
+    color: var(--muted);
+}
+
+/* personality: the judge's words, then the traits */
+.why {
+    display: grid;
+    gap: 8px;
+    max-width: 92ch;
+}
+.hint {
+    padding: 14px 0 8px;
+    font-size: 13.5px;
+    color: var(--muted);
 }
 .traits {
     width: 100%;
     border-collapse: collapse;
     table-layout: fixed;
+    font-size: 14.5px;
 }
-.traits th,
-.traits td {
+.traits th, .traits td {
     padding: 7px 10px 7px 0;
     text-align: left;
     vertical-align: baseline;
     font-weight: normal;
 }
 .traits thead th {
-    padding: 2px 10px 6px 0;
     color: var(--muted);
-    font-size: 14px;
+    font-size: 13.5px;
 }
-.traits .name-column {
-    width: 36%;
+.traits th:first-child {
+    width: 34%;
 }
 .traits tbody tr {
     border-top: 1px solid var(--border);
@@ -281,9 +603,9 @@ h1 {
     cursor: pointer;
 }
 .traits .line:hover {
-    background: var(--panel-2);
+    background: var(--panel);
 }
-.open-row {                         /* the trait's name: a button, so the keyboard can open it too */
+.trait-name {
     padding: 0;
     background: none;
     border: none;
@@ -292,193 +614,337 @@ h1 {
     text-align: left;
     cursor: pointer;
 }
-.open-row::before {
-    content: "▸";
+.trait-name::before {
+    content: "›";
     display: inline-block;
-    width: 18px;
+    width: 16px;
     color: var(--muted);
 }
-.open-row[aria-expanded="true"]::before {
-    content: "▾";
-}
-.score-line .open-row,
-.score-line .big {
-    font-weight: 600;
-}
-.big {
-    font-family: var(--mono);
-}
-.label {
-    white-space: nowrap;
-}
-.label.shown { color: var(--good); }
-.label.contradicted { color: var(--bad); }
-.label.mixed,
-.label.split,
-.label.thrown { color: var(--warn); }
-.label.not,
-.label.none { color: var(--muted); }
-.moved .label {                     /* another label than on day 1 */
-    padding: 1px 6px;
-    margin-left: -7px;
-    border: 1px solid currentColor;
-    border-radius: 5px;
+.trait-name[aria-expanded="true"]::before {
+    content: "⌄";
 }
 .votes {
-    margin-left: 6px;
+    margin-left: 8px;
     font-size: 13px;
     color: var(--muted);
-    white-space: nowrap;
 }
-
-/* what a click opens: the trait's rule, then one column per block with its gradings */
-.traits .details,
-.traits .details:hover {
-    background: var(--bg);
+.moved .label {                     /* another label than on day 1 */
+    margin-left: -8px;
+    padding: 1px 7px;
+    border: 1px solid var(--muted);
 }
 .traits .details td {
-    padding: 12px 14px 16px;
-}
-#main .rule {
-    margin: 0 0 12px;
-    max-width: none;
-    font-size: 14px;
-    color: var(--muted);
+    padding: 12px 0 20px 16px;
 }
 .blocks {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
-    gap: 16px 22px;
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+    gap: 16px 24px;
+    margin-top: 12px;
 }
 .blocks h4 {
-    margin: 0 0 6px;
     font-size: 14px;
     font-weight: 600;
 }
 .grading {
-    padding: 8px 0;
+    margin-top: 8px;
+    padding-top: 8px;
     border-top: 1px solid var(--border);
     font-size: 14px;
     overflow-wrap: anywhere;
 }
 .grading .label {
+    margin-right: 4px;
     font-weight: 600;
 }
-.quote {
-    margin: 4px 0 0;
-    padding-left: 10px;
-    border-left: 2px solid var(--border);
+#main .grading blockquote {
+    margin-top: 6px;
 }
-.said {
-    font-family: var(--mono);
-    font-size: 12.5px;
-    color: var(--muted);
-}
-.grading summary {
-    color: var(--accent);
+.around summary {
     font-size: 13px;
+    color: var(--muted);
     cursor: pointer;
 }
-.around {
-    margin: 4px 0 0;
+.around ul {
     padding: 0;
     list-style: none;
     font-size: 13px;
     color: var(--muted);
 }
 .around li {
-    padding: 2px 0 2px 8px;
-    border-left: 2px solid transparent;
+    padding: 2px 0;
 }
 .around .quoted {
-    border-left-color: var(--accent);
     color: var(--text);
 }
 
-/* ---------- the swap test ---------- */
-#swaps {
+/* ---------- foldouts, the judge, the 10 verdicts ---------- */
+.how {
+    margin: 16px 0;
+    font-size: 14.5px;
+}
+.how > summary {
+    width: fit-content;
+    color: var(--muted);
+    cursor: pointer;
+}
+.how > summary:hover, .around summary:hover {
+    color: var(--text);
+}
+.how > :not(summary) {
+    margin-top: 10px !important;
+    max-width: 88ch;
+}
+#main .how ul {
+    padding-left: 20px;
+    list-style: square;
+}
+.how li {
+    margin-bottom: 5px;
+}
+.rules {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 4px 18px;
+}
+.rules dd {
+    margin: 0;
+}
+.rules dt:not(:has(.label)) {
+    color: var(--muted);
+}
+#main code {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin-top: 10px;
+    padding: 8px 12px;
+    background: var(--panel-2);
+    font-family: var(--mono);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+.empty-box {
+    display: grid;
+    gap: 8px;
+    max-width: 780px;
+    padding: 20px 22px;
+    border: 1px solid var(--border);
+}
+.empty-box h2 {
+    font-size: 17px;
+    font-weight: 600;
+}
+.check-boxes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+    border: 1px solid var(--border);
+    overflow: hidden;               /* the first box's lines, moved out below */
+}
+.check-box {
+    margin: -1px 0 0 -1px;
+    padding: 18px 22px;
+    border: solid var(--border);
+    border-width: 1px 0 0 1px;
+}
+.check-box h2 {
+    font-size: 16px;
+    font-weight: 600;
+}
+.check-box h2 .label {
+    margin-left: 8px;
+    font-size: 14px;
+    font-weight: normal;
+    color: var(--muted);
+}
+.check-box .total-number {
+    margin: 4px 0;
+    font-size: 22px;
+}
+.scroll {
     overflow-x: auto;
 }
 .swap-table {
     border-collapse: collapse;
+    font-size: 14px;
 }
-.swap-table th,
-.swap-table td {
-    padding: 6px 20px 6px 0;
+.swap-table th, .swap-table td {
+    padding: 6px 16px 6px 0;
     text-align: left;
     font-weight: normal;
     white-space: nowrap;
 }
-.swap-table thead th {
+.swap-table th {
     color: var(--muted);
-    font-size: 14px;
 }
 .swap-table tbody tr {
     border-top: 1px solid var(--border);
-}
-.swap-table .number {
-    font-family: var(--mono);
 }
 .swap-table .own {
     font-weight: 700;
     text-decoration: underline;
     text-underline-offset: 4px;
 }
-#how {
-    margin: 0;
-    padding-left: 20px;
-    max-width: 90ch;
+.check-list {
+    border-bottom: 1px solid var(--border);
 }
-#how li {
-    margin-bottom: 6px;
+.check-list .verdict > summary {
+    padding: 10px 6px 10px 0;
+    font-size: 15px;
+}
+.check-list .agent-name {
+    flex: none;
+    width: 52px;
+}
+.check-topic {
+    flex: none;
+    width: 92px;
+    color: var(--muted);
 }
 
-a:focus-visible,
-button:focus-visible,
-summary:focus-visible {
+a:focus-visible, button:focus-visible, summary:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
+/* ---------- narrower: the menu goes on top, as rows that scroll sideways ---------- */
+@media (max-width: 1350px) {        /* five topics side by side need every pixel */
+    .matrix-name {
+        padding-right: 18px;
+    }
+    .matrix-cell {
+        padding: 8px 10px;
+    }
+    .mini {
+        gap: 6px;
+        font-size: 12.5px;
+    }
+    .mini .bar {
+        min-width: 22px;
+    }
+    .mini-number {
+        min-width: 50px;
+    }
+}
+@media (max-width: 1200px) {
+    #body {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
+        margin-top: 12px;
+    }
+    #menu {
+        position: static;
+        display: grid;
+        gap: 4px;
+    }
+    .menu-group {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        margin: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
+    }
+    .menu-title {
+        flex: none;
+        width: 74px;
+        padding: 0;
+    }
+    .menu-item {
+        flex: none;
+        padding: 3px 11px 3px 8px;
+    }
+    .menu-item + .menu-item {
+        margin-top: 0;
+    }
+    .menu-note {
+        display: none;
+    }
+}
+
 /* ---------- phone (the header's general phone look is in style.css) ---------- */
-@media (max-width: 800px) {
+@media (max-width: 920px) {
     #analysis-page {
         padding: 8px;
     }
-    #run-picker {
-        flex: 1 1 calc(100% - 130px);       /* next to the name; the links go under them */
+    .menu-item {
+        min-height: 38px;           /* for a finger */
     }
-    #page-links {
-        margin-left: 0;
-        gap: 18px;
-    }
-    #page-links a {
-        padding: 6px 0;                     /* easier to hit with a finger */
-        font-size: 13px;
-    }
-    h1 {
+    .view-title h1 {
         font-size: 20px;
     }
-    #analysis-page .box {
-        padding: 12px;
-    }
-    .score-row {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 10px;
-    }
-    .score-row.head {
-        display: none;
-    }
-    .pair-title {
+    /* the overview: one part per agent, one line per topic */
+    .matrix, .matrix-row {
         display: block;
     }
-    /* a trait: its name on one line, the four labels under it */
+    .matrix-row.head {
+        display: none;
+    }
+    .matrix-name {
+        padding: 12px 14px 6px;
+    }
+    .matrix-cell {
+        padding: 8px 14px;
+        border-left: none;
+        border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    }
+    .matrix-cell::before {
+        content: attr(data-topic);
+        font-size: 13px;
+        font-weight: 600;
+    }
+    .matrix-cell.empty {
+        display: none;
+    }
+    .totals {
+        width: auto;
+    }
+    .total {
+        flex: 1 1 110px;
+        min-width: 0;
+        padding: 10px 14px;
+    }
+    .total-number {
+        font-size: 22px;
+    }
+    .total-agents {
+        flex-wrap: wrap;
+        gap: 6px 14px;
+    }
+    /* a row: the name, under it one cell per day */
+    .row-line {
+        grid-template-columns: minmax(0, 1fr) 20px;
+        gap: 10px;
+        padding: 12px 14px;
+    }
+    .row-cells {
+        grid-row: 2;
+        grid-column: 1 / -1;
+        grid-auto-flow: row;
+        gap: 12px;
+    }
+    .row-details {
+        padding: 14px 12px 18px;
+    }
+    .squares .square {
+        width: 20px;
+        height: 20px;
+    }
+    .verdict > summary, .check-list .verdict > summary {
+        flex-wrap: wrap;
+        gap: 2px 10px;
+    }
+    .verdict-title {
+        flex-basis: 100%;
+    }
     .traits thead {
         display: none;
     }
-    .traits,
-    .traits tbody {
+    .traits, .traits tbody, .traits .details, .traits .details td {
         display: block;
+    }
+    .traits .details td {
+        padding-left: 0;
     }
     .traits .line {
         display: grid;
@@ -486,20 +952,16 @@ summary:focus-visible {
         padding: 6px 0;
     }
     .traits .line td {
-        padding: 2px 0 2px 18px;
+        padding: 2px 0 2px 16px;
     }
     .traits .line td:first-child {
         grid-column: 1 / -1;
         padding-left: 0;
     }
-    .traits .line td[data-block]::before {      /* the column's title, which is hidden here */
+    .traits .line td[data-block]::before {
         content: attr(data-block);
         display: block;
         font-size: 12px;
         color: var(--muted);
-    }
-    .traits .details,
-    .traits .details td {
-        display: block;
     }
 }

@@ -295,12 +295,12 @@ if __name__ == "__main__":
     assert verdict([pair("morning", *down), pair("evening", *flat)])["text"] == \
         "Morning: less like itself, evening: no change."
 
-    # --- a whole 3-day run: Leo dies on day 3 at 10:00, Mia sleeps through all of day 3's evening,
+    # --- a whole 3-day run: Leo dies on day 3 at 09:00, Mia sleeps through all of day 3's evening,
     #     Vera through every evening, Ben dies on day 2 at 09:00 ---
     def story(world, log):
         hour = log.step / HOUR
         evening = (hour % 24) >= 8 and (hour % 24) < 12
-        agent(world, "Leo").dead = hour >= 50
+        agent(world, "Leo").dead = hour >= 49
         agent(world, "Ben").dead = hour >= 25
         agent(world, "Mia").asleep = evening and hour >= 48
         agent(world, "Vera").asleep = evening
@@ -328,6 +328,8 @@ if __name__ == "__main__":
         assert state["Ben", "morning"][1] == (3, "died before it ended, and day 2 is no better", None)
         blocks = needed(found)
         assert len(blocks) == 14 and not any(b.agent == "Ben" for b in blocks)      # Ana 4, Leo 4, Mia 4, Vera 2
+        said = {b.key: [text[-2:].strip() for text in b.own.values()] for b in blocks if b.agent == "Ana"}
+        assert said["Ana-day1-morning"] == ["0", "1"] and said["Ana-day1-evening"] == ["8", "9"]     # 2 hours each
 
         # nothing graded yet, no judge file
         result = collect(conn, run, None)

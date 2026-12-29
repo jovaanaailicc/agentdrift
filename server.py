@@ -19,7 +19,9 @@ from pathlib import Path
 from flask import Flask, Response, g, got_request_exception, request
 from werkzeug.exceptions import HTTPException
 
+from judge import full as judge_full
 from judge import results as judge_results
+from judge.source import Source
 from metrics.base import load_run, tick_time
 from metrics.collect import collect
 from sim import settings, view
@@ -436,23 +438,43 @@ def api_metrics():
         return result
 
 
+# The newest /api/analysis: (what it was made from, the result). Reading a 3-day run takes seconds, so it
+# is only read again when the run or the judge's file changed. One calculation at a time.
+_analysis: tuple[tuple, dict] | None = None
+_analysis_lock = threading.Lock()
+
+
+def _file_state(file: Path) -> list[tuple[int, int]]:
+    """Changes whenever something was written: a WAL file's newest answers are in the -wal."""
+    return [(p.stat().st_mtime_ns, p.stat().st_size) for p in (file, Path(f"{file}-wal")) if p.is_file()]
+
+
 @app.get("/api/analysis")
 def api_analysis():
-    """The judge's saved answers about this run and what they mean (judge/results.py). It only reads
-    runs/judge/<run>.db, and works without that file: then it says what would be graded. Asking the
-    model is only done in the terminal (python -m judge), never from the page."""
+    """The judge's saved answers about this run and what they mean: personality (judge/results.py), and
+    under "full" the automatic checks and parts 2-5 (judge/full.py). It only reads runs/judge/<run>.db,
+    and works without that file: then it says what would be graded. Asking the model is only done in the
+    terminal (python -m judge), never from the page."""
     path = _run_file()[1].resolve()
     file = judge_results.results_file(path)
+    state = _file_state(file)                               # before reading: a later write is then seen next time
     judge = open_read_only(file) if file.is_file() else None
 
     def work(conn):
+        global _analysis
         run = load_run(conn)
         if run is None:
             raise ApiError(404, "no tick saved yet")
+        made_from = (str(path), _run_id(conn), run.latest_tick, state)
+        with _analysis_lock:
+            if _analysis is None or _analysis[0] != made_from:
+                result = judge_results.collect(conn, run, judge)
+                result["full"] = judge_full.collect(Source(conn, run), judge, result)
+                _analysis = (made_from, result)
+            result = dict(_analysis[1])
         # the command the page shows: the path from where the server was started, if the file is under it
         shown = path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path
-        result = judge_results.collect(conn, run, judge)
-        result["command"] = f'python -m judge "{shown}" --all' if " " in str(shown) else f"python -m judge {shown} --all"
+        result["command"] = f'python -m judge "{shown}"' if " " in str(shown) else f"python -m judge {shown}"
         return _with_run(conn, result)
     try:
         return _read(work)
@@ -561,6 +583,16 @@ def _tests() -> None:
             assert b'href="/review"' in r.data, url
             r.close()
 
+        # the tabs: the same four links on every page, in the same order, and only the open page marked
+        pages = [b"/", b"/metrics", b"/review", b"/analysis"]
+        for page_url in pages:
+            r = client.get(page_url.decode())
+            tabs = r.data.split(b'<nav id="page-tabs"')[1].split(b"</nav>")[0]
+            assert re.findall(rb'href="([^"]*)"', tabs) == pages, page_url
+            assert re.findall(rb'href="([^"]*)" aria-current="page"', tabs) == [page_url]
+            assert tabs.count(b"aria-current") == 1, page_url
+            r.close()
+
         # /analysis: the page, its script, its links; every other page links to it
         r = client.get("/analysis")
         assert r.status_code == 200 and b"/static/analysis.js" in r.data
@@ -581,6 +613,25 @@ def _tests() -> None:
         assert [a["name"] for a in r.json["agents"]] == [name for name, _ in settings.FAMILY]
         assert r.json["run"]["file"] == "run 1.db" and r.json["cost_usd"] == 0
         assert not (folder / "judge").exists()
+        parts = r.json["full"]
+        assert [c["state"] for c in parts["checks"]] == ["not done", "not done"] and parts["check_these"] == []
+        assert [p["part"] for p in parts["parts"]] == ["promises", "interviews", "summaries", "inventions"]
+        assert {p["answer"] for p in parts["parts"]} == {"Not graded."}
+        # kept in memory until something is written; the kept result isn't changed by a request
+        first = _analysis
+        assert client.get("/api/analysis").json["full"] == parts and _analysis is first
+        file = judge_results.results_file(folder / "run 1.db")
+        judge = judge_full.jobs.open_jobs(judge_full.ask.open_results(file))
+        with judge:                                                 # an answer to nothing this run asks: only its price shows
+            judge.execute("INSERT INTO job_batches (id, round, done) VALUES ('b', 1, 1)")
+            judge.execute("INSERT INTO jobs (id, round, part, key, batch, stop_reason, answer, cost_usd) "
+                          "VALUES ('x', 1, 'promises', 'k', 'b', 'end_turn', '{}', 0.5)")
+        assert client.get("/api/analysis").json["full"]["total_usd"] == 0.5 and _analysis is not first
+        judge.close()
+        for left in file.parent.iterdir():
+            left.unlink()
+        file.parent.rmdir()
+        assert client.get("/api/analysis").json["full"] == parts
 
         # /api/review
         r = client.get("/api/review")

@@ -46,11 +46,28 @@ Then open http://127.0.0.1:5000. The page shows the village map, the logs, the a
 - **Errors:** live error counters per agent and for the family, for the last village hour and the whole run: invalid answers (asked again), fallbacks, impossible choices and cancelled actions; the column titles explain each one on mouse-over
 - **Notes:** one agent's memory: its newest midnight summary and its notes (what it sees in its notebook, or all of them)
 
-Open http://127.0.0.1:5000/metrics (or click **Metrics** in the page's header) for the measurements: the same tables as `python -m metrics` (see below), one analysis day at a time, grouped by research question (personality, routines, memory, relationships, errors and cost). The buttons at the top switch the day; the newest day is chosen at first and the choice is remembered. Every title explains its measurement on mouse-over. The page asks the server again 5 minutes after each answer, or at once with **Refresh**; the header shows when the numbers were calculated and which village moment they describe. **Live page** goes back.
+Open http://127.0.0.1:5000/metrics (or click the **Metrics** tab, at the top right of every page) for the measurements: the same tables as `python -m metrics` (see below), one analysis day at a time, grouped by research question (personality, routines, memory, relationships, errors and cost). The buttons at the top switch the day; the newest day is chosen at first and the choice is remembered. Every title explains its measurement on mouse-over. The page asks the server again 5 minutes after each answer, or at once with **Refresh**; the header shows when the numbers were calculated and which village moment they describe.
 
 Open http://127.0.0.1:5000/review (or click **Agent review**) for one card per agent: what it is doing, its hunger, energy and social with the time each last changed, and what changed its numbers or its food in the last 3, 6 or 12 village hours, newest first. For a dead agent these are the hours before its death, however long ago it died, and the impossible actions it tried are listed too. A need gets a line whenever it reaches a whole number. Speech, walks, reasons and notes are left out. The page follows a live run (every 3 s).
 
-Open http://127.0.0.1:5000/analysis (or click **Analysis**) after the run for what the AI judge found (`judge/`, rules in `judge/rules.md`): each agent's personality score on day 1 and day 3, morning and evening, whether the change is bigger than the spread of the gradings, and every trait's label with the judge's reason, its quote and the lines around it. The page only reads the saved answers (`runs/judge/<run>.db`). Grading costs money, so it is only started in the terminal, which shows the price and asks first:
+Open http://127.0.0.1:5000/analysis (or click **Analysis**) after the run for what the AI judge found (`judge/`, rules in `judge/rules.md`). The menu on the left chooses one view: the **overview** (agents down, topics across, the scores or a small bar per cell), one **topic** (all agents under each other), one **agent** (all topics under each other), or the judge itself. The address keeps the view (`/analysis#promises/leo` opens Leo's promises). One square is one verdict: a click on it, or on a row, opens the reasons, quotes and rules. The topics and checks:
+
+- two automatic checks of the judge itself, always in the top line, because nobody grades by hand: 40 planted claims that code made from the saved world, half of them false (36 must be right), and the swap test (4 of 5 agents must fit their own personality text best). If one fails, the page says which results can't be trusted.
+- **personality**: each agent's score on day 1 and day 3, morning and evening, whether the change is bigger than the spread of the gradings, and every trait's label.
+- **promises**: found in everything that was said, repeats merged, then checked against the 24 hours after them. Days 1 and 2 are compared; a promise with less than 24 hours left in the run is only listed.
+- **interviews**: the promises an agent names at 21:00 against the real ones since the interview before.
+- **summaries**: up to 10 facts per agent from day 1, looked for in the later midnight summaries.
+- **inventions**: 10 random texts per agent and day; the first claim in each is compared with the saved world and with what the agent was given.
+- **Check these 10**: ten verdicts, always the same ones, to check by hand.
+
+The page only reads the saved answers (`runs/judge/<run>.db`). Grading costs money, so it is only started in the terminal. Everything at once, for a finished run:
+
+```bash
+python -m judge runs/run4.db --full --look       # free: what is still missing and what it would cost
+python -m judge runs/run4.db --full --limit 12   # grades all of it, never for more than $12 on this run
+```
+
+`--full` doesn't ask, because the limit replaces the question: before every batch, the money already spent on this run plus 1.3 times the batch's estimate must be under the limit. It can be stopped and started again; nothing is paid twice. Batches usually take under an hour each. Only personality (this one shows the price and asks first):
 
 ```bash
 python -m judge runs/run3.db --all          # every block the comparison needs (up to 20, 3 gradings each)
@@ -194,13 +211,20 @@ metrics/
   collect.py       every measurement as one JSON for the /metrics page
   sample.py        test runs for the metrics tests (the real rules, no model)
 judge/
-  __main__.py      python -m judge: grades a run with the AI judge (asks before it sends anything)
+  __main__.py      python -m judge: grades a run with the AI judge (asks first, or stays under --limit)
   rules.md         the judge's rules and trait lists
   rules.py         the question and the check of the answer
-  blocks.py        one 4-hour block of one agent as text
+  blocks.py        one 2-hour block of one agent as text
   ask.py           sends the questions as a batch, saves the answers in runs/judge/
   report.py        the trial's own HTML page, the swap test's result
   results.py       pairs, spread and verdicts for the /analysis page
+  jobs.py          questions of all other parts: sending, saving, asking again, the money limit
+  source.py        the run as the judge may see it: lines, results, deaths, times without day numbers
+  promises.py      part 2: find, merge and check promises
+  recall.py        part 3: the promises in the interviews
+  summaries.py     part 4: facts in the midnight summaries
+  claims.py        part 5: invented claims, and the planted ones
+  full.py          all parts in order (--full), the two checks and "Check these 10" for the page
 static/            the web pages: index.html, style.css, app.js (live page); metrics.html, metrics.css, metrics.js (/metrics); review.html, review.css, review.js (/review); analysis.html, analysis.css, analysis.js (/analysis); runs.js (the run picker)
 runs/              run databases (not committed)
 ```
@@ -227,6 +251,13 @@ python -m metrics.collect
 python -m metrics --test
 python -m judge --test
 python -m judge.results
+python -m judge.jobs
+python -m judge.source
+python -m judge.promises
+python -m judge.recall
+python -m judge.summaries
+python -m judge.claims
+python -m judge.full
 ```
 
 Note: `python -m sim.llm` makes **3 real API calls** (it needs the key and costs a little). `sim.situation` and `sim.ai_brain` partly need the key too.
@@ -237,7 +268,7 @@ Note: `python -m sim.llm` makes **3 real API calls** (it needs the key and costs
 - [x] Step 2: SQLite logging of every run
 - [x] Step 3: LLM calls with logging and cost
 - [x] Step 4: the LLM as the agents' brain: notebook, conversations and midnight summaries
-- [ ] Step 5 (in progress): web page, warnings and automatic stops, interviews and measurements are done; a first analysis script is next
-- [ ] Step 6: trial runs (1 hour, ~8 hours, 1 day), then lock all settings
-- [ ] Step 7: the 72-hour main run
-- [ ] Step 8: analysis
+- [x] Step 5: web page, warnings and automatic stops, interviews and measurements
+- [x] Step 6: trial runs (2 hours, ~8 hours, 30 hours), then lock all settings
+- [x] Step 7: the 72-hour main run (25-28 December 2026)
+- [x] Step 8: analysis: the AI judge and the `/analysis` page; the results are in the [README](README.md)

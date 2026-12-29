@@ -86,19 +86,87 @@ body {
     min-height: 0;
 }
 
-/* ---------- header: run name, day, time, tick, cost ---------- */
+/* ---------- header: name, the run, its numbers | the tabs between the pages ---------- */
 #header {
-    display: flex;          /* the children in one row */
-    align-items: baseline;  /* text of different sizes lined up on its baseline */
-    gap: 28px;
+    display: flex;          /* its two parts next to each other */
+    align-items: flex-start;    /* the tabs stay in the name's row, also when the numbers need a second one */
+    gap: 8px 24px;
     padding: 2px 4px 10px;
     border-bottom: 2px solid var(--border);     /* the line that separates it from the rest */
+}
+#header-main {              /* the left part: all the width that the tabs leave */
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;        /* a narrow window: what doesn't fit goes to a second row */
+    align-items: center;
+    gap: 8px 24px;
 }
 #run-name {
     font-size: 26px;
     font-weight: 700;
-    margin-right: 8px;
 }
+
+/* ---------- the tabs between the pages ----------
+   Four links in one frame, the open page filled. In the top right corner of every page. */
+#page-tabs {
+    flex: none;                         /* always as wide as its four tabs */
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+#page-tabs a {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 5px 13px;
+    border-radius: 7px;                 /* the frame's 10 px minus its 3 px padding: parallel corners */
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 600;                   /* the same for all four, so nothing moves between pages */
+    line-height: 18px;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 0.12s, color 0.12s;
+}
+#page-tabs a:hover {
+    background: var(--panel-2);
+    color: var(--text);
+}
+#page-tabs a[aria-current="page"] {     /* the page that is open */
+    background: var(--accent);
+    color: var(--bg);
+}
+#page-tabs a:focus-visible {            /* reached with the Tab key: a clear ring */
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+/* The icons. A mask is a stencil: the box is filled with the text's colour, and only the drawn
+   lines let it through, so an icon always has the colour of its tab. Each one is a 16 x 16 SVG. */
+#page-tabs a::before {
+    content: "";
+    width: 16px;
+    height: 16px;
+    background: currentColor;
+    mask: var(--icon) center / contain no-repeat;
+}
+#live-link {                            /* a pin on the map */
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 14.5S3.2 10.4 3.2 6.4a4.8 4.8 0 0 1 9.6 0C12.8 10.4 8 14.5 8 14.5z'/%3E%3Ccircle cx='8' cy='6.4' r='1.6'/%3E%3C/svg%3E");
+}
+#metrics-link {                         /* three bars */
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M3 13V9M8 13V3M13 13V6.5'/%3E%3C/svg%3E");
+}
+#review-link {                          /* a person */
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='8' cy='5' r='2.8'/%3E%3Cpath d='M2.6 14c.3-2.6 2.500-4 5.400-4s5.100 1.400 5.400 4'/%3E%3C/svg%3E");
+}
+#analysis-link {                        /* the judge's scales */
+    --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2v12M5 14h6M3 4h10M3.500 4L1.300 9.200h4.400zM12.500 4l-2.200 5.200h4.400z'/%3E%3C/svg%3E");
+}
+
 /* the run picker (runs.js): a button, and under it a list of links on top of the page */
 #run-picker {
     position: relative;     /* the list (absolute, below) is placed under this box */
@@ -164,22 +232,6 @@ body {
 #header .label {
     color: var(--muted);
     margin-right: 4px;
-}
-#metrics-link {             /* the link to the measurements page (/metrics), at the right end */
-    margin-left: auto;      /* in a flex row, "auto" takes all the free space: pushed to the right */
-}
-#metrics-link,
-#review-link,               /* the link to the Agent review page (/review) */
-#analysis-link {            /* the link to the analysis page (/analysis) */
-    color: var(--accent);
-    text-decoration: none;
-    font-size: 15px;
-    white-space: nowrap;
-}
-#metrics-link:hover,
-#review-link:hover,
-#analysis-link:hover {
-    text-decoration: underline;
 }
 
 .box {                      /* the common look of every framed area */
@@ -744,6 +796,13 @@ body {
 }
 .note.not-seen           { opacity: 0.5; }   /* "all notes": not in the notebook, dimmed */
 
+/* narrower than this, the numbers in the header need the icons' room */
+@media (max-width: 1100px) {
+    #page-tabs a::before {
+        display: none;
+    }
+}
+
 /* ---------- narrow laptop window ----------
    Three columns would leave almost no width for the logs (the map and the tabs have minimum widths),
    so the tabs go under the state and the page scrolls. */
@@ -783,20 +842,35 @@ body {
         padding: 8px;
     }
 
-    /* header: the name, the run picker and the link on the first line, the numbers under them */
+    /* the tabs: no room next to the name, so a line of their own above it, as wide as the screen */
+    #page-tabs {
+        order: -1;                          /* before #header-main, which has order 0 */
+        flex: 1 1 100%;
+        margin: 0 -4px;                     /* over the header's side padding, to the edges of the boxes */
+    }
+    #page-tabs a {
+        flex: 1 1 auto;                     /* together as wide as the screen, a longer name gets more */
+        min-height: 38px;                   /* 46 px with the frame, for a finger */
+        padding: 0 4px;
+        font-size: 13px;
+    }
+
+    /* header: the name and the run picker, under them the numbers */
     #header {
         position: relative;                 /* the picker's list is as wide as the header */
         flex-wrap: wrap;
-        gap: 4px 12px;
-        padding: 2px 4px 6px;
+        padding: 0 4px 6px;
+    }
+    #header-main {
+        flex: 1 1 100%;
+        gap: 6px 12px;
     }
     #run-name {
-        margin-right: 0;
         font-size: 18px;
     }
     #run-picker {
         position: static;                   /* so the list is placed under #header instead */
-        flex: 1 1 calc(100% - 195px);       /* so wide that only the name and the link fit next to it */
+        flex: 1 1 calc(100% - 110px);       /* so wide that only the name fits next to it */
     }
     #run-button {
         font-size: 14px;
@@ -809,16 +883,6 @@ body {
         padding: 12px 14px;                 /* about 44 px tall, for a finger */
     }
     #header .field {
-        order: 1;                           /* after the link, which has order 0 */
-        font-size: 13px;
-    }
-    #review-link {
-        order: 2;                           /* after the numbers, at the right end */
-        margin-left: auto;
-        font-size: 13px;
-    }
-    #analysis-link {
-        order: 2;
         font-size: 13px;
     }
 

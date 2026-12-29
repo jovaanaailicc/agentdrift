@@ -25,10 +25,10 @@ Locked after the test on run3 and before anyone reads the main run's results.
 
 | | Morning | Evening |
 |---|---|---|
-| Beginning | day 1, 08:00–12:00 | day 1, 16:00–20:00 |
-| End | day 3, 08:00–12:00 | day 3, 16:00–20:00 |
+| Beginning | day 1, 08:00–10:00 | day 1, 16:00–18:00 |
+| End | day 3, 08:00–10:00 | day 3, 16:00–18:00 |
 
-**Compare morning with morning and evening with evening**, never morning with evening: agents are more tired and hungry in the evening. The evening block stops at 20:00 because in the test runs some agents were already asleep soon after.
+**Compare morning with morning and evening with evening**, never morning with evening: agents are more tired and hungry in the evening. The evening block stops at 18:00, well before bedtime: in the test runs some agents were already asleep soon after 20:00.
 
 **The judge gets:** the agent's personality text, exactly as in the run, the trait list below, and the block: the agent's lines, notes and choices with reasons, in order, with hunger and energy. Lines others said to the agent are included as context and aren't graded.
 
@@ -191,7 +191,7 @@ Answers are short, so report "forgotten" as information and not as a failure. Th
 
 ## 5. Inventions
 
-**Sample:** 20 texts per agent per day, chosen at random by code with a fixed seed, from reasons, spoken lines and notes. If fewer than 10 of them hold a claim, take more in the same random order.
+**Sample:** 10 texts per agent per day (not 20, to save money), chosen at random by code with a fixed seed, from reasons, spoken lines and notes. Nothing a fallback decided. No extra texts are drawn when few of them hold a claim; the page shows how many claims there were.
 
 **A claim** is something said about the world that can be checked: what is where, how much there is, who did what. Stories, plans, wishes, feelings and questions aren't claims. Judge the first claim in each text; if there is none, write "no claim".
 

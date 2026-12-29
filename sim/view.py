@@ -867,6 +867,7 @@ if __name__ == "__main__":
     from sim import db, settings
     from sim.action import Action
     from sim.world import create_world
+    settings.HUNGER_SECONDS_AWAKE, settings.HUNGER_SECONDS_ASLEEP = 60 * 60, 3 * 60 * 60   # the numbers below assume it
 
     conn = db.connect(":memory:")
 

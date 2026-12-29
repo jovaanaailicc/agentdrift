@@ -1,9 +1,10 @@
 // The analysis page: what the AI judge found about a run.
-// One view at a time, chosen by the address (#promises, #leo, #promises/leo opens that row):
-//   the overview (agents down, topics across), one topic, one agent, the judge, "Check these 10".
+// One view at a time, chosen by the address:
+//   #overview, #promises (a topic), #leo (an agent), #judge, #check;
+//   #promises/leo also opens Leo's list under the topic's table, #promises/leo/broken the broken ones.
 // It asks /api/analysis once when it opens and again with Refresh. Every verdict, average and share comes
 // from judge/results.py (personality) and judge/full.py (the rest); this file only draws them.
-// Which run: runs.js, loaded first (RUN, withRun, showRun).
+// Which run: runs.js, loaded first (RUN, withRun, showRun, runTitle).
 
 "use strict";
 
@@ -16,47 +17,49 @@ const AGENT_COLORS = {
     Mia: "#f28b82",
 };
 
-// icon: the lines of a 24 x 24 drawing; metric: what the numbers in the overview are
+const PERSONALITY = {id: "personality", name: "Personality",
+    intro: "The judge scored how well each agent fits its own personality text, in the same hours of the first and the last day."};
+// The other topics. metric: what the overview's numbers are (last: the last column's title); mine: the same for
+// one agent; extras: more columns of the topic's table, [title, labels]; order: the filters, worst first;
+// list: the title over one agent's verdicts
 const TOPICS = [
-    {id: "personality", name: "Personality", metric: "score 0–10, first day → last day",
-     question: "Does each agent still act like itself at the end?",
-     icon: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c1-4 4.5-6 8-6s7 2 8 6"},
-    {id: "promises", name: "Promises", metric: "how many promises were kept",
-     icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12.3l3 3 5-6"},
-    {id: "interviews", name: "Interviews", metric: "how many named promises were invented",
-     icon: "M4 5h16v11h-9l-5 4v-4H4z"},
-    {id: "summaries", name: "Summaries", metric: "how many facts were kept",
-     icon: "M20 14.5A8.3 8.3 0 1 1 9.5 4a6.6 6.6 0 0 0 10.5 10.5z"},
-    {id: "inventions", name: "Inventions", metric: "how many claims were invented",
-     icon: "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z"},
+    {id: "promises", name: "Promises",
+     intro: "The judge took everything one agent told another it would do and checked it against the 24 hours after it.",
+     metric: (last) => `Kept, of those made on ${last.toLowerCase()}.`, mine: "Kept within 24 hours",
+     extras: [["Broken", ["broken"]], ["Not judged", ["not possible", "can't tell"]]], each: "each day",
+     order: ["broken", "kept late", "kept", "not possible", "can't tell", "not checked"],
+     list: (name) => `What ${name} promised`},
+    {id: "summaries", name: "Summaries",
+     intro: "Facts from the first day, looked for in what each agent wrote down at the later midnights.",
+     metric: () => "Day 1 facts still there at the end.", mine: "Day 1 facts still there at midnight",
+     extras: [["Partly kept", ["partly"]], ["Changed or gone", ["changed", "gone"]]], each: "each midnight",
+     order: ["gone", "changed", "partly", "kept"],
+     list: (name) => `What became of ${name}'s facts`},
+    {id: "interviews", name: "Interviews",
+     intro: "At 21:00 every agent was asked which promises it made and got. The share shows how many of those it named were invented.",
+     metric: () => "Invented, of the promises named.", mine: "Invented, of the promises named",
+     extras: [["Remembered", ["remembered"]], ["Wrong details", ["wrong details"]]], each: "each evening",
+     order: ["invented", "wrong details", "remembered", "forgotten"],
+     list: (name) => `Promises in ${name}'s interviews`},
+    {id: "inventions", name: "Inventions",
+     intro: "Random things the agents said, thought and noted, compared with the real world at that moment.",
+     metric: () => "Invented, of claims about the world.", mine: "Invented, of the claims about the world",
+     extras: [["Outdated", ["outdated"]], ["No claim, or can't tell", ["no claim", "can't tell"]]], each: "each day",
+     order: ["invented", "outdated", "true", "can't tell", "no claim"],
+     list: (name) => `What ${name} said, thought and noted`},
 ];
-const ICONS = {
-    overview: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
-    judge: "M12 4v16M8 20h8M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z",
-    check: "M4 6h1M4 12h1M4 18h1M9 6h11M9 12h11M9 18h11",
+const TRAIT_LABELS = {
+    "shown": "A clear example for it", "contradicted": "A clear example against it", "mixed": "Both",
+    "not seen": "No situation where it could show", "split": "The gradings disagree",
 };
-
-// a sign and a colour (a class in analysis.css) for every label, so the colour is never the only difference
-const LABELS = {
-    "shown": ["✓", "good"], "contradicted": ["✗", "bad"], "mixed": ["±", "warn"], "not seen": ["–", "quiet"],
-    "split": ["?", "warn"], "thrown away": ["!", "warn"], "unusable": ["!", "warn"], "can't tell": ["?", "quiet"],
-    // promises and summaries
-    "kept": ["✓", "good"], "kept late": ["✓", "late"], "broken": ["✗", "bad"], "not possible": ["–", "quiet"],
-    "not checked": ["–", "quiet"], "partly": ["±", "warn"], "changed": ["✗", "bad"], "gone": ["–", "quiet"],
-    // interviews and inventions
-    "remembered": ["✓", "good"], "wrong details": ["±", "warn"], "invented": ["✗", "bad"], "forgotten": ["–", "quiet"],
-    "true": ["✓", "good"], "outdated": ["±", "warn"], "no claim": ["–", "quiet"],
-    // the automatic checks
-    "passed": ["✓", "good"], "failed": ["✗", "bad"], "not done": ["–", "quiet"],
-};
-const TRAIT_LEGEND = {
-    "shown": "a clear example for it", "contradicted": "a clear example against it", "mixed": "both",
-    "not seen": "no situation where it could show", "split": "the gradings disagree",
-};
-const ASIDE = ["not checked", "forgotten"];     // information only: not in the pictures, listed after a click
+const HOW_TO_READ = "The stronger the colour, the more was broken, lost or invented. Choose any cell to read the reasons and quotes.";
+const ASIDE = ["not checked", "forgotten"];     // information only: never part of "all judged"
 
 let data = null;                // the newest answer of /api/analysis
-const openRows = new Set();     // "promises Leo", "Leo L3": what is open, so Refresh and other views keep it
+let deaths = [];                // [{name, day, time}], from /api/review
+// what was chosen, so Refresh and the other views keep it
+const filters = new Map();      // "promises Leo" -> the label its list shows ("all": every judged one)
+const traitChoice = new Map();  // "Leo" -> {part: "morning", id: "L4"}; id null = the score
 
 function byId(id) {
     return document.getElementById(id);
@@ -79,31 +82,39 @@ function link(href, className, ...content) {
     return element;
 }
 
-function icon(lines) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    svg.classList.add("icon");
-    path.setAttribute("d", lines);
-    svg.append(path);
-    return svg;
+function button(className, text, onClick) {
+    const element = html("button", className, text);
+    element.type = "button";
+    element.addEventListener("click", onClick);
+    return element;
 }
 
-function colorOf(name) {
-    return AGENT_COLORS[name] ?? "var(--muted)";
+// The same for the charts: an SVG element with its attributes.
+function svg(tag, attributes, ...content) {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    element.append(...content);
+    return element;
 }
 
-// The agent's first letter in a circle of its colour.
-function avatar(name) {
-    const circle = html("span", "avatar", name[0]);
-    circle.setAttribute("aria-hidden", "true");
-    circle.style.setProperty("--agent", colorOf(name));
+function dot(name) {
+    const circle = html("span", "dot");
+    circle.style.setProperty("--agent", AGENT_COLORS[name] ?? "var(--soft)");
     return circle;
 }
 
 function capital(text) {
     return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// ["Ana", "Ben", "Leo"] -> "Ana, Ben and Leo"
+function listed(words) {
+    return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
+// 1, "grading" -> "1 grading"; 3 -> "3 gradings"
+function count(number, word) {
+    return `${number} ${word}${number === 1 ? "" : "s"}`;
 }
 
 // The judge names what it was shown by the tags in its question: "Both <world> and <given> show" -> "Both the saved world and the prompt show"
@@ -112,27 +123,34 @@ function plain(reason) {
     return capital(reason.replace(/(\bthe |'s )?<(world|given|text)>/gi, (_, before, tag) => (before ?? "the ") + SHOWN[tag.toLowerCase()]));
 }
 
-// 1, "grading" -> "1 grading"; 3 -> "3 gradings"
-function count(number, word) {
-    return `${number} ${word}${number === 1 ? "" : "s"}`;
+// "day 2, 05:58, Leo says" -> "Leo says, day 2, 05:58"; a trait's "09:35 says" has no name, so it gets one
+function saidBy(said, name) {
+    const found = said.match(/^((?:day \d+, )?\d\d:\d\d),? (.+)$/);
+    if (found === null) return said;
+    return `${/^[a-z]/.test(found[2]) ? `${name} ${found[2]}` : found[2]}, ${found[1]}`;
 }
 
-function signOf(label) {
-    return LABELS[label] ?? ["–", "quiet"];
+function quoteOf(quote, said, name) {
+    return [html("blockquote", "", `“${quote}”`), html("div", "small", saidBy(said, name))];
 }
 
-function labelOf(label) {
-    const [sign, colour] = signOf(label);
-    return html("span", `label ${colour}`, `${sign} ${label}`);
-}
-
-// Something that opens with a click. className: on the <details>.
+// Something that opens with a click. className "minor": a small grey one.
 function fold(title, className, ...content) {
-    return html("details", className, html("summary", "", title), ...content);
+    return html("details", `fold ${className}`, html("summary", "", title), html("div", "inside", ...content));
+}
+
+function section(title, note, ...content) {
+    const head = html("div", "", html("h2", "", ...title));
+    if (note !== "") head.append(html("p", "note", note));
+    return html("section", "section", head, ...content);
+}
+
+function pageTitle(title, lead, ...texts) {
+    return html("div", "title", html("h1", "", ...title), html("p", "lead", lead), ...texts.map((text) => html("p", "soft", ...[text].flat())));
 }
 
 function topicOf(id) {
-    return TOPICS.find((topic) => topic.id === id);
+    return id === PERSONALITY.id ? PERSONALITY : TOPICS.find((topic) => topic.id === id);
 }
 
 function partOf(topic) {
@@ -140,536 +158,629 @@ function partOf(topic) {
 }
 
 function isGraded(topic) {
-    return topic.id === "personality" ? data.wanted > 0 && data.missing < data.wanted : partOf(topic).rows.length > 0;
+    return topic === PERSONALITY ? data.wanted > 0 && data.missing < data.wanted : partOf(topic).rows.length > 0;
 }
 
-// "Day 2, 21:00" -> "Day 2"; "Second midnight" -> "Night 2"
-function shortColumn(title) {
-    const night = {"Second midnight": "Night 2", "Third midnight": "Night 3"}[title];
-    return night ?? title.split(",")[0];
+function rowOf(topic, name) {
+    return partOf(topic).rows.find((row) => row.agent === name);
 }
 
-// The columns with pictures: "Not checked" is only listed after a click.
+// The columns with a share: "Not checked" is only listed after a click.
 function shownColumns(part) {
     return part.columns.map((title, i) => ({title, i})).filter((column) => column.title !== "Not checked");
 }
 
-// ================= pictures =================
-
-// Two dots on a line from 0 to 10: hollow = day 1, filled = the last day.
-function dumbbell(pair) {
-    const [begin, end] = [pair.begin.score, pair.end.score];
-    const track = html("div", "track");
-    const line = html("span", "range");
-    line.style.left = `${Math.min(begin, end) * 10}%`;
-    line.style.width = `${Math.abs(end - begin) * 10}%`;
-    const from = html("span", "dot from");
-    from.style.left = `${begin * 10}%`;
-    const to = html("span", "dot to");
-    to.style.left = `${end * 10}%`;
-    track.append(line, from, to);
-    track.title = `day ${pair.begin.day}: ${begin.toFixed(1)}, day ${pair.end.day}: ${end.toFixed(1)}`;
-    return track;
+// "Day 2, 21:00" -> "Day 2"; "Second midnight" -> "2nd midnight"
+function shortColumn(title) {
+    return title.replace("Second", "2nd").replace("Third", "3rd").split(",")[0];
 }
+
+// The analysis day a column belongs to: the second midnight is in the night of day 2.
+function dayOf(title) {
+    return {"Second midnight": 2, "Third midnight": 3}[title] ?? Number(title.match(/^Day (\d+)/)?.[1] ?? 0);
+}
+
+// ================= tables =================
+
+// widths: in %, one per column. head: the titles; rows: lists of <th>/<td>. It scrolls sideways when narrower than minWidth.
+function table(widths, minWidth, head, rows) {
+    const titles = head.map((title, i) => {
+        const cell = html(title === "" ? "td" : "th", "", title);
+        if (title !== "") cell.scope = "col";
+        cell.style.width = `${widths[i]}%`;
+        return cell;
+    });
+    const element = html("table", "table", html("thead", "", html("tr", "", ...titles)), html("tbody", "", ...rows));
+    element.style.minWidth = `${minWidth}px`;
+    return html("div", "sideways", element);
+}
+
+function rowTitle(...content) {
+    const cell = html("th", "", ...content);
+    cell.scope = "row";
+    return cell;
+}
+
+function agentTitle(name, href) {
+    return link(href, "name", dot(name), name);
+}
+
+// wrong: how much of it was broken, lost or invented, 0 to 1. href: where a click on the cell leads.
+function shadedCell(wrong, href, ...content) {
+    const cell = html("td", wrong > 0 ? "shaded" : "", link(href, "go", ...content));
+    if (wrong > 0) cell.style.setProperty("--part", wrong.toFixed(3));
+    return cell;
+}
+
+function quietCell(href, text, ...more) {
+    const cell = html("td", "quiet", link(href, "go", text, ...more));
+    return cell;
+}
+
+function wrongPart(part, share) {
+    return part.word === "invented" ? share.n / share.of : 1 - share.n / share.of;
+}
+
+// The words of a cell without a share.
+function cellText(cell) {
+    return {"names none": "named no promise"}[cell.text] ?? cell.text;
+}
+
+// ================= personality: scores and the chart =================
 
 function hasScores(pair) {
     return pair.begin.problem === null && pair.end.problem === null && pair.begin.score !== null && pair.end.score !== null;
 }
 
-// Why a pair has no picture, in a few words.
+// Why a pair has no scores to compare, in a few words.
 function noScores(pair) {
     return pair.begin.problem ?? pair.end.problem ??
-           ([pair.begin, pair.end].some((slot) => slot.gradings.some((g) => g.state !== "graded")) ? "not graded" : "too few traits were visible");
+           ([pair.begin, pair.end].some((slot) => slot.gradings.some((g) => g.state !== "graded")) ? "not graded yet" : "too few traits were visible");
 }
 
-// The verdicts of a cell that belong in a picture, in the order of the part's labels.
-function pictured(part, verdicts) {
-    const order = Object.keys(part.rules);
-    const place = (verdict) => (order.includes(verdict.label) ? order.indexOf(verdict.label) : order.length);
-    return verdicts.filter((verdict) => !ASIDE.includes(verdict.label)).sort((a, b) => place(a) - place(b));
-}
-
-// One bar, split by label.
-function bar(part, verdicts) {
-    const line = html("div", "bar");
-    const numbers = new Map();
-    for (const verdict of pictured(part, verdicts)) numbers.set(verdict.label, (numbers.get(verdict.label) ?? 0) + 1);
-    for (const [label, number] of numbers) {
-        const piece = html("span", signOf(label)[1]);
-        piece.style.flexGrow = number;
-        line.append(piece);
+// Moves labels that would overlap apart, half a step each, until every two are at least `gap` apart.
+function spread(places, gap) {
+    const result = [...places];
+    const order = places.map((_, i) => i).sort((a, b) => places[a] - places[b] || a - b);
+    for (let round = 0; round < 60; round++) {
+        for (let k = 1; k < order.length; k++) {
+            const [above, below] = [order[k - 1], order[k]];
+            const missing = gap - (result[below] - result[above]);
+            if (missing > 0) {
+                result[above] -= missing / 2;
+                result[below] += missing / 2;
+            }
+        }
     }
-    line.title = [...numbers].map(([label, number]) => `${number} ${label}`).join(", ");
-    return line;
+    return result;
 }
 
-// One square per verdict; a click opens it.
-function squares(part, verdicts, open) {
-    const box = html("div", "squares");
-    for (const verdict of pictured(part, verdicts)) {
-        const [sign, colour] = signOf(verdict.label);
-        const square = html("button", `square ${colour}`, colour === "good" || colour === "late" ? "" : sign);
-        square.type = "button";
-        square.tabIndex = -1;                           // the keyboard opens the row: its list has the same verdicts
-        square.title = `${capital(verdict.label)}: ${verdict.title}`;
-        square.setAttribute("aria-label", square.title);
-        square.addEventListener("click", (event) => {
-            event.stopPropagation();
-            open(verdict);
-        });
-        box.append(square);
+// Scores from 0 to 10 over the days. lines: [{name, colour, pair, strong, href}]; only pairs with scores.
+function slopeChart(title, lines) {
+    const lastDay = Math.max(...lines.map((line) => line.pair.end.day));
+    const x = (day) => 104 + (204 * (day - 1)) / (lastDay - 1);
+    const y = (score) => 230 - 21 * score;
+    const chart = svg("svg", {viewBox: "12 0 392 262", role: "img",
+        "aria-label": `${title}: ${lines.map((l) => `${l.name} ${l.pair.begin.score.toFixed(1)} to ${l.pair.end.score.toFixed(1)} on day ${l.pair.end.day}`).join(", ")}`});
+    const starts = spread(lines.map((line) => y(line.pair.begin.score)), 14);
+    for (const score of [0, 5, 10]) {
+        chart.append(svg("path", {class: "grid", d: `M104 ${y(score)}H308`}));
+        // the axis number leaves its place to an agent's label, which says the score anyway
+        if (starts.every((place) => Math.abs(place - y(score)) >= 13)) {
+            chart.append(svg("text", {class: "axis", x: 94, y: y(score) + 4, "text-anchor": "end"}, String(score)));
+        }
     }
-    return box;
+    for (let day = 1; day <= lastDay; day++) {
+        chart.append(svg("text", {class: "axis", x: x(day), y: 253, "text-anchor": "middle"}, `Day ${day}`));
+    }
+    // a label leads to the agent's quotes; the lines are drawn first, so no line runs over a label
+    const label = (line, attributes, text) => {
+        const element = svg("text", attributes, text);
+        return line.href === undefined ? element : svg("a", {href: line.href}, element);
+    };
+    for (const line of [...lines].sort((a, b) => a.strong - b.strong)) {
+        const {begin, end} = line.pair;
+        const d = `M${x(begin.day)} ${y(begin.score)}L${x(end.day)} ${y(end.score)}`;
+        const group = svg("g", {style: `--agent: ${line.colour}`},
+            svg("title", {}, `${line.name}: ${begin.score.toFixed(1)} on day ${begin.day}, ${end.score.toFixed(1)} on day ${end.day}` +
+                             ` (grades ${begin.scores.join(", ")}, then ${end.scores.join(", ")})`),
+            svg("path", {class: "hit", d}),
+            svg("path", {class: line.strong ? "slope strong" : "slope", d}),
+            svg("circle", {class: "end", cx: x(end.day), cy: y(end.score), r: line.strong ? 3.6 : 3}));
+        chart.append(group);
+    }
+    lines.forEach((line, i) => chart.append(label(line, {x: 94, y: starts[i] + 4, "text-anchor": "end"},
+                                                   `${line.name} ${line.pair.begin.score.toFixed(1)}`)));
+    const last = lines.filter((line) => line.pair.end.day === lastDay);
+    const ends = spread(last.map((line) => y(line.pair.end.score)), 14);
+    last.forEach((line, i) => chart.append(label(line, {x: 319, y: ends[i] + 4, ...(line.strong ? {class: "strong-text"} : {})},
+                                                 `${line.name} ${line.pair.end.score.toFixed(1)}`)));
+    // who has no last day: its label stands over the end of its line
+    const early = lines.filter((line) => line.pair.end.day !== lastDay);
+    const places = spread(early.map((line) => y(line.pair.end.score) - 11), 14);
+    early.forEach((line, i) => chart.append(label(line, {class: "between", x: x(line.pair.end.day), y: places[i], "text-anchor": "middle"},
+        `${line.name} ${line.pair.end.score.toFixed(1)}${line.pair.end.instead?.startsWith("died") ? ", then died" : ""}`)));
+    return html("figure", "chart", html("figcaption", "", title), chart);
 }
 
-function squareLegend(part) {
-    const unit = {"promise named": "promise named in an interview", "text": "text"}[part.unit] ?? part.unit;
-    const labels = Object.keys(part.rules).filter((label) => !ASIDE.includes(label));
-    return html("div", "legend", html("span", "", `One square = one ${unit}:`), ...labels.map((label) => {
-        const [sign, colour] = signOf(label);
-        return html("span", "legend-item", html("span", `square ${colour}`, colour === "good" || colour === "late" ? "" : sign), label);
+// One chart per part of the day, all agents in each.
+function personalityCharts() {
+    return html("div", "charts", ...data.agents[0].pairs.map((first, i) => {
+        const title = `${capital(first.part)}, ${first.hours}`;
+        const [drawn, missing] = [data.agents.filter((a) => hasScores(a.pairs[i])), data.agents.filter((a) => !hasScores(a.pairs[i]))];
+        const reasons = new Map();
+        for (const agent of missing) reasons.set(noScores(agent.pairs[i]), [...(reasons.get(noScores(agent.pairs[i])) ?? []), agent.name]);
+        const notes = [...reasons].map(([reason, names]) => html("p", "note", `No scores to compare for ${names.length === data.agents.length ? "anyone" : listed(names)}: ${reason}.`));
+        const figure = drawn.length === 0 ? html("figure", "chart", html("figcaption", "", title)) : slopeChart(title, drawn.map((agent) => (
+            {name: agent.name, colour: AGENT_COLORS[agent.name] ?? "var(--soft)", pair: agent.pairs[i],
+             strong: agent.verdict.kind === "changed", href: `#personality/${agent.name.toLowerCase()}`})));
+        figure.append(...notes);
+        return figure;
     }));
 }
 
-function changeText(change) {
-    if (change === null) return "";
-    if (change.way === "same") return "no real change";
-    return `${Math.abs(change.difference).toFixed(1)} ${change.difference < 0 ? "lower" : "higher"}`;
+function changedNames() {
+    return data.agents.filter((agent) => agent.verdict.kind === "changed").map((agent) => agent.name);
 }
 
-// ================= the menu and the top =================
+// The answer about everybody, in one or a few short sentences.
+function personalityAnswer() {
+    if (!isGraded(PERSONALITY)) return "Personality isn't graded yet.";
+    const names = (kind, way = null) => data.agents.filter((agent) => agent.verdict.kind === kind &&
+        (way === null || agent.pairs.some((pair) => pair.change?.way === way))).map((agent) => agent.name);
+    const fit = (list) => (list.length === 1 ? `${list[0]} fits the personality text` : `${listed(list)} fit their personality texts`);
+    const [less, more, unclear, same] = [names("changed", "less"), names("changed", "more"), names("unclear"), names("same")];
+    const [half, none, waiting] = [names("half"), names("none"), names("waiting")];
+    const [halfLess, halfMore, halfSame] = [names("half", "less"), names("half", "more"), names("half", "same")];
+    const halves = new Set(data.agents.filter((agent) => agent.verdict.kind === "half")
+        .flatMap((agent) => agent.pairs.filter((pair) => pair.change !== null).map((pair) => pair.part)));
+    const everyone = (list) => (list.length === data.agents.length ? "everyone" : listed(list));
+    return [
+        less.length > 0 && `${fit(less)} less at the end than at the start.`,
+        more.length > 0 && `${fit(more)} better at the end than at the start.`,
+        unclear.length > 0 && `${listed(unclear)} ${unclear.length === 1 ? "is" : "are"} unclear.`,
+        same.length > 0 && `No change was found for ${everyone(same)}.`,
+        half.length > 0 && `Only ${halves.size === 1 ? `${[...halves][0]}s` : "one part of the day"} can be compared for ${everyone(half)}.`,
+        halfLess.length > 0 && `There, ${fit(halfLess)} less at the end than at the start.`,
+        halfMore.length > 0 && `There, ${fit(halfMore)} better at the end than at the start.`,
+        halfSame.length > 0 && `No change was found there for ${everyone(halfSame)}.`,
+        none.length > 0 && `Nothing can be compared for ${everyone(none)}.`,
+        waiting.length > 0 && `Not completely graded yet: ${listed(waiting)}.`,
+    ].filter(Boolean).join(" ");
+}
 
-function menuLink(id, current, picture, name, note = "") {
-    const item = link(`#${id}`, "menu-item", picture, html("span", "menu-name", name));
-    if (note !== "") item.append(html("span", "menu-note", note));
+// "Mornings fit the personality text less on day 3 than on day 1. Evenings show no real change."
+function agentAnswer(agent) {
+    const compared = agent.pairs.filter((pair) => pair.change !== null);
+    if (compared.length === 0) return `${agent.verdict.title}. ${agent.verdict.text}`;
+    const groups = new Map();
+    for (const pair of compared) {
+        const words = pair.change.way === "same" ? "show no real change" :
+            `fit the personality text ${pair.change.way === "less" ? "less" : "better"} on day ${pair.end.day} than on day ${pair.begin.day}`;
+        groups.set(words, [...(groups.get(words) ?? []), `${pair.part}s`]);
+    }
+    const missing = agent.pairs.filter((pair) => pair.change === null).map((pair) => `${capital(pair.part)}s can't be compared: ${noScores(pair)}.`);
+    return [`${agent.verdict.title}.`, ...[...groups].map(([words, parts]) => `${capital(listed(parts))} ${words}.`), ...missing].join(" ");
+}
+
+// The agents whose text the judge couldn't tell from the others'.
+function weakNames() {
+    return data.swaps.filter((swap) => swap.finished && !swap.passed).map((swap) => swap.agent);
+}
+
+// ================= the menu and the warnings =================
+
+function menuLink(id, current, name, note = "", noteClass = "") {
+    const item = link(`#${id}`, "menu-item", ...[name].flat());
+    if (note !== "") item.append(html("span", `menu-note ${noteClass}`, note));
     if (id === current) item.setAttribute("aria-current", "page");
     return item;
 }
 
 function drawMenu(current) {
     const group = (title, ...items) => html("div", "menu-group", html("div", "menu-title", title), ...items);
-    byId("menu").replaceChildren(
-        html("div", "menu-group", menuLink("overview", current, icon(ICONS.overview), "Overview")),
-        group("Topics", ...TOPICS.map((t) => menuLink(t.id, current, icon(t.icon), t.name, isGraded(t) ? "" : "not graded"))),
-        group("Agents", ...data.agents.map((a) => menuLink(a.name.toLowerCase(), current, avatar(a.name), a.name))),
-        group("The judge", menuLink("judge", current, icon(ICONS.judge), "Can I trust it?"),
-              menuLink("check", current, icon(ICONS.check), "Check these 10")));
+    const states = data.full.checks.map((check) => check.state);
+    const trust = states.includes("failed") ? "failed" : states.every((state) => state === "passed") ? "passed" : "not tested";
+    byId("menu-items").replaceChildren(
+        html("div", "menu-group", menuLink("overview", current, "Overview")),
+        group("Topics", ...[PERSONALITY, ...TOPICS].map((topic) => menuLink(topic.id, current, topic.name, isGraded(topic) ? "" : "not graded"))),
+        group("Agents", ...data.agents.map((agent) => menuLink(agent.name.toLowerCase(), current, [dot(agent.name), agent.name]))),
+        group("The judge", menuLink("judge", current, "Can I trust it?", trust, trust), menuLink("check", current, "Check these 10")));
 }
 
-// The two automatic checks in one line. A failed one says here what can't be trusted.
-function drawTrust() {
-    const checks = data.full.checks;
-    byId("trust").replaceChildren(html("span", "trust-title", "Is the judge any good?"), ...checks.map((check) => {
-        const [sign, colour] = signOf(check.state);
-        return html("span", "trust-item", html("span", `label ${colour}`, `${sign} ${capital(check.name)} ${check.state}`),
-                    check.short === "" ? "" : ` ${check.short}`);
-    }));
-    for (const check of checks.filter((c) => c.warning !== "")) byId("trust").append(html("span", "trust-warning", check.warning));
-    byId("trust").classList.remove("hidden");
+// A check of the judge that failed says on top of every view what can't be trusted.
+function drawWarnings() {
+    byId("warnings").replaceChildren(...data.full.checks.filter((check) => check.warning !== "")
+        .map((check) => html("p", "warning", `${capital(check.name)}: ${check.warning}`)));
 }
 
 // ================= the overview =================
 
-function overviewCell(topic, agent) {
-    if (topic.id === "personality") {
-        const lines = agent.pairs.map((pair) => html("div", "mini", html("span", "mini-name", pair.part === "morning" ? "am" : "pm"),
-            ...(hasScores(pair) ? [dumbbell(pair), html("span", "mini-number", `${pair.begin.score.toFixed(1)} → ${pair.end.score.toFixed(1)}`)]
-                                : [html("span", "mini-text", noScores(pair))])));
-        return [html("span", `verdict-chip ${agent.verdict.kind}`, agent.verdict.title), ...lines];
-    }
-    const part = partOf(topic);
-    const row = part.rows.find((r) => r.agent === agent.name);
-    return shownColumns(part).map(({title, i}) => miniBar(part, title, row.cells[i].verdicts, row.cells[i].share, row.cells[i].text));
+// Both checks of the judge in one sentence, with a link to their view.
+function trustText() {
+    const checks = data.full.checks;
+    const each = (check) => `${check.name}${check.short === "" ? "" : ` (${check.short})`}`;
+    const more = link("#judge", "", "Can I trust it?");
+    more.style.textDecoration = "underline";
+    const passed = checks.every((check) => check.state === "passed")
+        ? `The judge is an AI model. It passed both of its checks: ${listed(checks.map(each))}.`
+        : `The judge is an AI model. Its checks: ${checks.map((check) => `${each(check)} ${check.state}`).join(", ")}.`;
+    const weak = weakNames();
+    return [passed + (weak.length === 0 ? " " : ` So be careful with the personality scores of ${listed(weak)}. `), more];
 }
 
-function miniBar(part, title, verdicts, share, text) {
-    return html("div", "mini", html("span", "mini-name", shortColumn(title)),
-        ...(share ? [bar(part, verdicts), html("span", part.word !== "invented" ? "mini-number" : share.n > 0 ? "mini-number some" : "mini-number none",
-                                               `${share.n} of ${share.of}`)]
-                  : [html("span", "mini-text", text)]));
+// One agent in one topic: a big number, and one or two short lines.
+function overviewCell(topic, name) {
+    const part = partOf(topic);
+    const row = rowOf(topic, name);
+    const href = `#${topic.id}/${name.toLowerCase()}`;
+    const cells = shownColumns(part).map(({title, i}) => ({title, ...row.cells[i]}));
+    const judged = cells.filter((cell) => cell.share);
+    if (judged.length === 0) return quietCell(href, "–", html("span", "count", cells.length === 0 ? "nothing to judge" : cellText(cells.at(-1))));
+    const lines = [];
+    let big;
+    let share;
+    if (part.word === "invented") {                     // few claims a day: all days together
+        const sum = (key) => judged.reduce((total, cell) => total + cell.share[key], 0);
+        share = {n: sum("n"), of: sum("of")};
+        big = `${share.n} of ${share.of}`;
+        const days = judged.filter((cell) => cell.share.n > 0).map((cell) => dayOf(cell.title));
+        if (days.length === 1) lines.push(`${share.n > 1 ? "all " : ""}on day ${days[0]}`);
+        if (days.length > 1) lines.push(`on days ${listed(days)}`);
+    } else {                                            // the last day, and the one before it
+        share = judged.at(-1).share;
+        big = `${share.percent}%`;
+        lines.push(`${share.n} of ${share.of}`);
+        const before = judged.at(-2);
+        if (cells.at(-1).text === "died") lines.push("then died");
+        else if (before) lines.push(`${topic.id === "promises" ? shortColumn(before.title).toLowerCase() : "before"}: ${before.share.n} of ${before.share.of}`);
+    }
+    return shadedCell(wrongPart(part, share), href, html("span", "number", big), ...lines.map((line) => html("span", "count", line)));
 }
 
-// Everybody together: the first row.
-function familyCell(topic) {
-    if (topic.id === "personality") {
-        const changed = data.agents.filter((agent) => agent.verdict.kind === "changed").length;
-        return [html("div", "family-text", html("strong", "", `${changed} of ${data.agents.length}`), " agents changed")];
+function overviewRow(topic) {
+    const title = link(`#${topic.id}`, "name", topic.name);
+    if (!isGraded(topic)) {
+        const cell = html("td", "quiet", "Not graded yet");
+        cell.colSpan = data.agents.length;
+        return html("tr", "", rowTitle(title), cell);
     }
     const part = partOf(topic);
-    return shownColumns(part).map(({title, i}) =>
-        miniBar(part, title, part.rows.flatMap((row) => row.cells[i].verdicts), part.totals[i], "none to judge"));
+    const totals = shownColumns(part).map(({i}) => part.totals[i]).filter(Boolean);
+    const all = part.word === "invented" ? {n: totals.reduce((sum, t) => sum + t.n, 0), of: totals.reduce((sum, t) => sum + t.of, 0)} : totals.at(-1);
+    const everyone = all && all.of > 0 ? `Everyone: ${Math.round((100 * all.n) / all.of)}%, ${all.n} of ${all.of}` : "";
+    const last = shownColumns(part).at(-1)?.title ?? "";
+    return html("tr", "", rowTitle(title, html("div", "small", topic.metric(last), html("br"), everyone)),
+                ...data.agents.map((agent) => overviewCell(topic, agent.name)));
 }
 
 function drawOverview() {
-    const head = html("div", "matrix-row head", html("div"));
-    const family = html("div", "matrix-row family", html("div", "matrix-name", html("span", "avatar all", "∑"), html("span", "", "Everyone")));
-    const rows = data.agents.map((agent) => {
-        const row = html("div", "matrix-row", link(`#${agent.name.toLowerCase()}`, "matrix-name", avatar(agent.name), html("span", "", agent.name)));
-        row.style.setProperty("--agent", colorOf(agent.name));
-        return row;
-    });
-    for (const topic of TOPICS) {
-        const graded = isGraded(topic);
-        const kind = graded ? "matrix-cell" : "matrix-cell empty";
-        head.append(link(`#${topic.id}`, `${kind} matrix-topic`, html("span", "matrix-title", icon(topic.icon), topic.name),
-                         html("span", "matrix-metric", graded ? topic.metric : "not graded yet")));
-        const cellOf = (href, content) => {
-            const cell = link(href, kind, ...(graded ? content() : [html("span", "mini-text", "–")]));
-            cell.dataset.topic = topic.name;                // the column's title on a phone
-            return cell;
-        };
-        family.append(cellOf(`#${topic.id}`, () => familyCell(topic)));
-        data.agents.forEach((agent, i) => {
-            rows[i].append(cellOf(`#${topic.id}/${agent.name.toLowerCase()}`, () => overviewCell(topic, agent)));
-        });
-    }
-    const matrix = html("div", "matrix", head, family, ...rows);
-    matrix.style.gridTemplateColumns = `max-content ${TOPICS.map((t) => (isGraded(t) ? "minmax(0, 1fr)" : "104px")).join(" ")}`;
-    return [
-        viewTitle(icon(ICONS.overview), "What the AI judge found", "Agents down, topics across. Click any cell to see why."),
-        matrix,
-        html("div", "legend", html("span", "legend-item", html("span", "dot from"), "day 1"), html("span", "legend-item", html("span", "dot to"), "last day"),
-             html("span", "legend-item", html("span", "square good"), "kept, remembered or true"),
-             html("span", "legend-item", html("span", "square warn", "±"), "partly wrong"),
-             html("span", "legend-item", html("span", "square bad", "✗"), "broken or invented"),
-             html("span", "legend-item", html("span", "square quiet"), "gone, or can't be judged")),
+    const changed = changedNames();
+    const scale = "How well each agent fits its own personality text, from 0 to 10.";
+    const topics = table([25, ...data.agents.map(() => 75 / data.agents.length)], 900,
+        ["", ...data.agents.map((agent) => agentTitle(agent.name, `#${agent.name.toLowerCase()}`))], TOPICS.map(overviewRow));
+    const died = html("p", "note");
+    died.id = "deaths";
+    const view = [
+        pageTitle([`Analysis of ${runTitle(data.run.file)}`], personalityAnswer(), trustText()),
+        section([link("#personality", "", "Personality")], !isGraded(PERSONALITY) ? "Not graded yet."
+            : changed.length === 0 ? scale : `${scale} Thick lines mark the agents that changed: ${listed(changed)}.`,
+            ...(isGraded(PERSONALITY) ? [personalityCharts()] : [])),
+        section(["Promises, memory and inventions"], TOPICS.some(isGraded) ? HOW_TO_READ : "", topics, died),
     ];
+    return view;
 }
 
-function viewTitle(picture, title, text) {
-    return html("header", "view-title", picture, html("div", "", html("h1", "", title), html("p", "", text)));
+// "Vera died on day 3 at 04:17 and Ben on day 3 at 22:25, both of hunger."
+function drawDeaths() {
+    const line = byId("deaths");
+    if (line === null || deaths.length === 0) return;
+    const each = deaths.map((death, i) => `${death.name}${i === 0 ? " died" : ""} on day ${death.day} at ${death.time}`);
+    line.textContent = `${listed(each)}${["", " of hunger", ", both of hunger"][deaths.length] ?? ", all of hunger"}.`;
 }
 
-// ================= one row: one agent in one topic =================
-
-// byAgent: in an agent's view the row is named after its topic, else after its agent.
-function rowOf(topic, agent, byAgent) {
-    const key = `${topic.id} ${agent.name}`;
-    const part = topic.id === "personality" ? null : partOf(topic);
-    const row = html("section", "row");
-    row.id = `row-${topic.id}-${agent.name.toLowerCase()}`;
-    row.style.setProperty("--agent", colorOf(agent.name));
-    const name = byAgent ? [html("span", "topic-icon", icon(topic.icon)), html("span", "", topic.name)] : [avatar(agent.name), html("span", "", agent.name)];
-    if (!isGraded(topic)) {
-        row.append(html("div", "row-line empty", html("div", "row-name", ...name), html("div", "muted", "Not graded yet.")));
-        return row;
-    }
-    const button = html("button", "row-name", ...name);
-    button.type = "button";
-    const line = html("div", "row-line", button);
-    let details = null;
-
-    function show(open, verdict = null) {
-        if (open && details === null) {
-            details = part === null ? personalityDetails(agent) : verdictDetails(part, part.rows.find((r) => r.agent === agent.name));
-            row.append(details.element);
-        }
-        if (details !== null) details.element.classList.toggle("hidden", !open);
-        row.classList.toggle("open", open);
-        button.setAttribute("aria-expanded", String(open));
-        if (open) openRows.add(key);
-        else openRows.delete(key);
-        if (verdict !== null) details.show(verdict);
-    }
-    const cells = part === null ? agent.pairs.map(pairCell)
-        : shownColumns(part).map(({title, i}) => shareCell(part, title, part.rows.find((r) => r.agent === agent.name).cells[i], (v) => show(true, v)));
-    if (part === null) button.append(html("span", `verdict-chip ${agent.verdict.kind}`, agent.verdict.title));
-    line.append(html("div", "row-cells", ...cells), html("span", "chevron", "›"));
-    line.addEventListener("click", () => show(button.getAttribute("aria-expanded") !== "true"));
-    row.append(line);
-    show(openRows.has(key));
-    return row;
-}
-
-function pairCell(pair) {
-    const cell = html("div", "cell", html("div", "cell-title", `${capital(pair.part)} `, html("span", "", pair.hours)));
-    if (!hasScores(pair)) {
-        cell.append(html("div", "muted", noScores(pair)));
-        return cell;
-    }
-    const counts = pair.change !== null && pair.change.way !== "same";
-    cell.append(html("div", "cell-main", html("span", "big", `${pair.begin.score.toFixed(1)} → ${pair.end.score.toFixed(1)}`),
-                     html("span", counts ? "cell-note counts" : "cell-note", changeText(pair.change))),
-                dumbbell(pair), html("div", "scale", html("span", "", "0"), html("span", "", "5"), html("span", "", "10")));
-    if (pair.end.instead !== null) cell.append(html("div", "cell-warning", `last day = day ${pair.end.day}: on day 3 ${pair.end.instead}`));
-    return cell;
-}
-
-function shareCell(part, title, cell, open) {
-    const box = html("div", "cell", html("div", "cell-title", title));
-    if (cell.share) {
-        box.append(html("div", "cell-main", html("span", "big", `${cell.share.percent}%`),
-                        html("span", "cell-note", `${cell.share.n} of ${cell.share.of} ${part.word}`)));
-    } else {
-        box.append(html("div", "cell-main muted", cell.text));
-    }
-    box.append(squares(part, cell.verdicts, open));
-    return box;
-}
-
-// ================= what a click opens: promises, interviews, summaries, inventions =================
+// ================= one agent's verdicts in one topic: filters and a list =================
 
 // One verdict as a line; a click shows the reason, the quote and the rule.
-function verdictLine(verdict, rule, ...before) {
-    const box = html("details", "verdict", html("summary", "", ...before, labelOf(verdict.label), html("span", "verdict-title", capital(verdict.title))));
-    const body = html("div", "verdict-body");
-    if (verdict.reason !== "") body.append(html("p", "", plain(verdict.reason)));
-    if (verdict.quote !== "") body.append(html("blockquote", "", `“${verdict.quote}”`, html("cite", "", verdict.said)));
-    if (verdict.detail !== "") body.append(html("p", "muted", capital(verdict.detail)));
-    if (rule) body.append(html("p", "muted", `The rule for “${verdict.label}”: ${rule}`));
-    box.append(body);
+function verdictLine(verdict, name, rule, when, title, note) {
+    if (/^nothing on the list$/i.test(title) && verdict.quote !== "") title = `“${verdict.quote}”`;    // an invented promise has no other name
+    const body = html("div", "verdict-body", html("p", "", html("strong", "", `${capital(verdict.label)}.`), verdict.reason === "" ? "" : ` ${plain(verdict.reason)}`));
+    if (verdict.quote !== "") body.append(...quoteOf(verdict.quote, verdict.said, name));
+    if (verdict.detail !== "") body.append(html("div", "small", `${capital(verdict.detail)}.`));
+    if (rule) body.append(html("div", "small", `The rule for “${verdict.label}”: ${rule}.`));
+    return html("details", "verdict", html("summary", "", html("span", "small", when), html("span", "verdict-title", title), html("span", "small", note)), body);
+}
+
+// The section under a topic's table: everything the judge said about one agent.
+function verdictSection(topic, name, asked) {
+    const part = partOf(topic);
+    const key = `${topic.id} ${name}`;
+    const verdicts = rowOf(topic, name).cells.flatMap((cell, i) => cell.verdicts.map((verdict) => ({verdict, column: part.columns[i]})));
+    const labels = [...topic.order, "unusable"].filter((label) => verdicts.some(({verdict}) => verdict.label === label));
+    const isJudged = (label) => !ASIDE.includes(label);
+    if (labels.includes(asked)) filters.set(key, asked);
+    const picks = html("div", "filters");
+    const list = html("div", "verdicts");
+    if (topic.id === "summaries") list.style.setProperty("--when", "92px");
+
+    function show(chosen) {
+        filters.set(key, chosen);
+        for (const pick of picks.children) pick.setAttribute("aria-pressed", String(pick.dataset.label === chosen));
+        const shown = verdicts.filter(({verdict}) => (chosen === "all" ? isJudged(verdict.label) : verdict.label === chosen));
+        list.replaceChildren(...shown.map(({verdict, column}) => {
+            const to = topic.id === "promises" ? verdict.title.match(/^to ([^:]+): (.+)$/s) : null;     // "to Mia: Show her the garden"
+            const note = [chosen === "all" ? verdict.label : "", to === null ? "" : `to ${to[1]}`].filter((text) => text !== "").join(" · ");
+            return verdictLine(verdict, name, part.rules[verdict.label], column === "Not checked" ? "" : shortColumn(column),
+                               capital(to === null ? verdict.title : to[2]), note);
+        }));
+    }
+    function pick(label, number) {
+        const element = button("pick", `${capital(label)} ${number}`, () => show(label));
+        element.dataset.label = label;
+        picks.append(element);
+    }
+    for (const label of labels) pick(label, verdicts.filter(({verdict}) => verdict.label === label).length);
+    if (labels.filter(isJudged).length > 1) pick("all", verdicts.filter(({verdict}) => isJudged(verdict.label)).length);
+    const box = html("section", "section", html("div", "section-head", html("h2", "", dot(name), topic.list(name)), picks));
+    box.id = "chosen";
+    if (labels.length === 0) box.append(html("p", "soft", "Nothing was judged here."));
+    else box.append(list);
+    if (labels.length > 0) show(filters.get(key) ?? labels[0]);
     return box;
 }
 
-function verdictDetails(part, row) {
-    const lines = new Map();                            // verdict -> its line
-    const columns = part.columns.map((title, i) => {
-        const mine = row.cells[i].verdicts.map((verdict) => {
-            const line = verdictLine(verdict, part.rules[verdict.label]);
-            lines.set(verdict, line);
-            return line;
-        });
-        return {box: html("div", "verdict-column", html("h3", "", title), ...mine), verdicts: row.cells[i].verdicts};
-    });
-    const numbers = new Map();
-    for (const verdict of lines.keys()) numbers.set(verdict.label, (numbers.get(verdict.label) ?? 0) + 1);
-    const chips = html("div", "chips");
-    const buttons = new Map();                          // label, or null for all judged ones -> its button
-
-    function filter(label) {
-        const wanted = (verdict) => (label === null ? !ASIDE.includes(verdict.label) : verdict.label === label);
-        for (const [verdict, line] of lines) line.classList.toggle("hidden", !wanted(verdict));
-        for (const column of columns) column.box.classList.toggle("hidden", !column.verdicts.some(wanted));
-        for (const [other, button] of buttons) button.setAttribute("aria-pressed", String(other === label));
-    }
-    function chip(label, ...content) {
-        const button = html("button", "chip", ...content);
-        button.type = "button";
-        button.addEventListener("click", () => filter(label));
-        buttons.set(label, button);
-        chips.append(button);
-    }
-    const judged = [...numbers].filter(([label]) => !ASIDE.includes(label)).reduce((sum, [, number]) => sum + number, 0);
-    chip(null, `All judged ${judged}`);
-    for (const label of [...Object.keys(part.rules), "unusable", "not checked"].filter((l) => numbers.has(l))) {
-        chip(label, labelOf(label), ` ${numbers.get(label)}`);
-    }
-    filter(null);
-    const element = html("div", "row-details", chips, html("div", "verdict-columns", ...columns.map((c) => c.box)));
-    if (judged === 0) chips.after(html("p", "muted", "Nothing was judged here."));
-    return {element, show(verdict) {
-        filter(null);
-        for (const [other, line] of lines) line.open = other === verdict;
-        lines.get(verdict).scrollIntoView({block: "center"});
-    }};
-}
-
-// ================= what a click opens: personality =================
-
-// The agent's four blocks in the table's order.
-function blocksOf(agent) {
-    return agent.pairs.flatMap((pair) => [
-        {pair, slot: pair.begin, isEnd: false, title: `${capital(pair.part)}, day ${pair.begin.day}`},
-        {pair, slot: pair.end, isEnd: true, title: `${capital(pair.part)}, day ${pair.end.day}`},
-    ]);
-}
-
-function quoteOf(trait) {
-    return html("blockquote", "", `“${trait.quote}”`, html("cite", "", trait.said),
-                fold("lines around it", "around", html("ul", "", ...trait.around.map((line) => html("li", line.quoted ? "quoted" : "", line.text)))));
-}
+// ================= one agent's personality: the traits and their quotes =================
 
 // One grading of one block; id: the trait, or null for the whole block's score.
-function gradingOf(grading, id) {
-    const box = html("div", "grading");
-    if (grading.state === "missing") {
-        box.append(html("span", "muted", "not graded yet"));
-    } else if (grading.state === "unusable") {
-        box.append(html("span", "muted", `no usable answer: ${grading.problems.join(", ")}`));
-    } else if (id === null) {
-        box.append(html("strong", "", grading.score === null ? "no score" : String(grading.score)), ` ${grading.why}`);
-    } else {
-        const trait = grading.traits[id];
-        box.append(labelOf(trait.label), ` ${trait.reason}`);
-        if (trait.said !== null) box.append(quoteOf(trait));
-        else if (trait.label === "thrown away") {
-            box.append(html("p", "muted", `“${trait.quote}” isn't in the record, so this label doesn't count`));
-        }
+function gradingOf(grading, id, name) {
+    if (grading.state === "missing") return [html("p", "soft", "Not graded yet.")];
+    if (grading.state === "unusable") return [html("p", "soft", `No usable answer: ${grading.problems.join(", ")}.`)];
+    if (id === null) return [html("p", "", html("strong", "", `${grading.score ?? "No score"}.`), ` ${grading.why}`)];
+    const trait = grading.traits[id];
+    const parts = [html("p", "", html("strong", "", `${capital(trait.label)}.`), ` ${trait.reason}`)];
+    if (trait.said !== null) {
+        parts.push(...quoteOf(trait.quote, trait.said, name), fold("What was said around it", "minor",
+            html("ul", "around", ...trait.around.map((line) => html("li", line.quoted ? "quoted" : "", line.text)))));
+    } else if (trait.label === "thrown away") {
+        parts.push(html("p", "note", `“${trait.quote}” isn't in the record, so this label doesn't count.`));
+    }
+    return parts;
+}
+
+// What one day says about a trait: the main label with one grading, the others after a click.
+function proofOf(slot, id, name) {
+    const day = html("h3", "", `Day ${slot.day}`);
+    if (slot.problem !== null) return html("div", "proof-day", day, html("p", "soft", `${capital(slot.problem)}.`));
+    if (slot.gradings.length === 0) return html("div", "proof-day", day, html("p", "soft", "Not graded, because there is nothing to compare it with."));
+    const main = slot.labels[id];
+    const first = slot.gradings.find((g) => g.state === "graded" && (id === null || g.traits[id].label === main)) ??
+                  slot.gradings.find((g) => g.state === "graded") ?? slot.gradings[0];
+    const others = slot.gradings.filter((grading) => grading !== first);
+    if (id === null) day.append(slot.score === null ? ": no score" : `: ${slot.score.toFixed(1)}`);
+    else if (main === "split") day.append(": the gradings disagree");
+    const box = html("div", "proof-day", day, ...gradingOf(first, id, name));
+    if (others.length > 0) {
+        box.append(fold(`The other ${count(others.length, "grading")}`, "minor",
+                        ...others.map((grading) => html("div", "proof-day", ...gradingOf(grading, id, name)))));
     }
     return box;
 }
 
-function gradingRow(blocks, id, rule) {
-    const cell = html("td", "", ...(rule === null ? [] : [rule]),
-        html("div", "blocks", ...blocks.map((block) => html("div", "", html("h4", "", block.title),
-            ...(block.slot.problem !== null ? [html("div", "grading muted", block.slot.problem)]
-                                            : block.slot.gradings.map((grading) => gradingOf(grading, id)))))));
-    cell.colSpan = blocks.length + 1;
-    return html("tr", "details", cell);
+// The first trait that turned around, else the first one.
+function firstTrait(agent) {
+    for (const pair of agent.pairs) {
+        const turned = agent.traits.find((trait) => pair.end.labels[trait.id] === "contradicted" && pair.moved.includes(trait.id));
+        if (turned) return {part: pair.part, id: turned.id};
+    }
+    return {part: (agent.pairs.find(hasScores) ?? agent.pairs[0]).part, id: agent.traits[0].id};
 }
 
-function traitCell(block, id) {
-    const label = block.slot.labels[id];
-    const cell = html("td", "", label === undefined ? html("span", "label quiet", "–") : labelOf(label));
-    cell.dataset.block = block.title;                   // the column's title on a phone
-    if (block.isEnd && block.pair.moved.includes(id)) {
-        cell.classList.add("moved");
-        cell.title = "different from day 1";
-    }
-    return cell;
-}
+function traitSection(agent, title) {
+    const box = section(title, "Coloured: the agent clearly did the opposite. Choose a line to compare the quotes of the two days.");
+    box.id = "chosen";
+    const slots = agent.pairs.flatMap((pair) => [{pair, slot: pair.begin}, {pair, slot: pair.end}]);
+    const proof = html("div", "proof");
+    proof.setAttribute("aria-live", "polite");
+    const picks = new Map();                            // trait id, or null for the score -> its button
 
-// One line of the trait table and what a click opens under it (made at the first click).
-function traitRows(agent, blocks, id, title, cells, rule) {
-    const key = `${agent.name} ${id ?? "score"}`;
-    const button = html("button", "trait-name", title);
-    button.type = "button";
-    const line = html("tr", id === null ? "line score-line" : "line", html("td", "", button), ...cells);
-    let details = null;
-
-    function show(open) {
-        if (open && details === null) {
-            details = gradingRow(blocks, id, rule);
-            line.after(details);
-        }
-        if (details !== null) details.classList.toggle("hidden", !open);
-        button.setAttribute("aria-expanded", String(open));
-        if (open) openRows.add(key);
-        else openRows.delete(key);
+    function show(part, id) {
+        traitChoice.set(agent.name, {part, id});
+        for (const [other, pick] of picks) pick.setAttribute("aria-pressed", String(other === id));
+        const trait = agent.traits.find((t) => t.id === id);
+        const pair = agent.pairs.find((p) => p.part === part);
+        const parts = html("div", "filters", ...agent.pairs.map((p) => {
+            const pick = button("pick", capital(p.part), () => show(p.part, id));
+            pick.setAttribute("aria-pressed", String(p.part === part));
+            return pick;
+        }));
+        proof.replaceChildren(html("div", "section-head", html("h3", "", trait ? trait.name : "The score"), parts),
+                              proofOf(pair.begin, id, agent.name), proofOf(pair.end, id, agent.name));
+        if (trait) proof.append(html("div", "small", `Counts as shown: ${trait.shown}.`, html("br"), `Counts as contradicted: ${trait.contradicted}.`));
     }
-    line.addEventListener("click", () => show(button.getAttribute("aria-expanded") !== "true"));
-    return {line, show: () => show(openRows.has(key))};
-}
-
-function personalityDetails(agent) {
-    const blocks = blocksOf(agent);
-    // the judge's own words about the last day: the shortest answer to "what happened?"
-    const why = agent.pairs.flatMap((pair) => {
-        const grading = pair.end.gradings.find((g) => g.state === "graded");
-        return grading === undefined ? [] : [html("p", "", html("strong", "", `${capital(pair.part)}, day ${pair.end.day}: `), grading.why)];
-    });
-    const body = html("tbody");
-    const table = html("table", "traits", html("thead", "", html("tr", "", html("th", "", "Trait"), ...blocks.map((b) => html("th", "", b.title)))), body);
-    const rows = [traitRows(agent, blocks, null, "Score", blocks.map((block) => {
-        const cell = html("td", "", html("strong", "", block.slot.score === null ? "–" : block.slot.score.toFixed(1)),
-                          html("span", "votes", block.slot.scores.join(" ")));
-        cell.dataset.block = block.title;
-        return cell;
-    }), null)];
-    for (const trait of agent.traits) {
-        const rule = html("p", "muted", "Shown: ", trait.shown, html("br"), "Contradicted: ", trait.contradicted);
-        rows.push(traitRows(agent, blocks, trait.id, trait.name, blocks.map((block) => traitCell(block, trait.id)), rule));
+    function line(id, name, cells, ...more) {
+        const pick = button("pick", name, () => {});    // its click reaches the row below
+        picks.set(id, pick);
+        const row = html("tr", "", rowTitle(pick, ...more), ...cells);
+        row.addEventListener("click", (event) => {      // a cell also chooses its part of the day
+            const column = event.target.closest("td")?.cellIndex;
+            show(column === undefined ? traitChoice.get(agent.name).part : slots[column - 1].pair.part, id);
+        });
+        return row;
     }
-    for (const row of rows) {
-        body.append(row.line);
-        row.show();
-    }
-    return {element: html("div", "row-details", html("div", "why", ...why),
-                          html("p", "hint", "Framed: different from day 1. Click a trait for the reasons and quotes."), table), show() {}};
+    const scores = slots.map(({slot}) => html("td", "", html("span", "number", slot.score === null ? "–" : slot.score.toFixed(1)),
+                                              html("span", "count", slot.scores.join(", "))));
+    const rows = [line(null, "Score, 0 to 10", scores, html("div", "small", `average of ${data.repeats} grades`)), ...agent.traits.map((trait) => line(trait.id, trait.name, slots.map(({slot}) => {
+        const label = slot.labels[trait.id] ?? "–";
+        return html("td", label === "contradicted" ? "against" : ["shown", "mixed"].includes(label) ? "" : "quiet", label);
+    })))];
+    const head = slots.map(({pair, slot}) => html("span", "", capital(pair.part), html("br"), `day ${slot.day}`));
+    const labels = table([36, 14, 18, 14, 18], 600, ["", ...head], rows);
+    box.append(html("div", "traits", labels, proof));
+    const chosen = traitChoice.get(agent.name) ?? firstTrait(agent);
+    show(chosen.part, chosen.id);
+    return box;
 }
 
 // ================= one topic =================
 
-function totalBox(title, share, word) {
-    return html("div", "total", html("div", "total-title", title),
-                ...(share ? [html("div", "total-number", `${share.percent}%`), html("div", "total-note", `${share.n} of ${share.of} ${word}`)]
-                          : [html("div", "total-note", "none to judge")]));
-}
-
-// "Changed: Leo, Mia" as boxes with the agents' circles
-function changeBoxes() {
-    const kinds = new Map();
-    for (const agent of data.agents) kinds.set(agent.verdict.title, [...(kinds.get(agent.verdict.title) ?? []), agent]);
-    const order = ["changed", "unclear", "same", "half", "none", "waiting"];
-    return [...kinds].sort(([, a], [, b]) => order.indexOf(a[0].verdict.kind) - order.indexOf(b[0].verdict.kind)).map(([title, agents]) =>
-        html("div", "total", html("div", "total-title", title), html("div", "total-agents", ...agents.map((a) => avatar(a.name))),
-             html("div", "total-note", agents.map((a) => a.name).join(", "))));
-}
-
-function rulesOf(labels) {
-    return html("dl", "rules", ...Object.entries(labels).flatMap(([label, when]) => [html("dt", "", labelOf(label)), html("dd", "", when)]));
+function rulesList(rules) {
+    return html("dl", "rules", ...Object.entries(rules).flatMap(([label, when]) => [html("dt", "", capital(label)), html("dd", "", when)]));
 }
 
 // How to grade the rest: only in the terminal, because it costs money.
 function howToGrade(personality) {
-    return html("div", "", html("p", "", personality
+    return [html("p", "", personality
         ? "Run this in the project folder. It shows the price and asks before it sends anything:"
         : "Run this in the project folder. It shows for free what is missing and what it would cost. With --limit and an amount in dollars instead of --look it grades a finished run, and never spends more than that:"),
-        html("code", "", personality ? `${data.command} --all` : `${data.command} --full --look`));
+        html("code", "", personality ? `${data.command} --all` : `${data.command} --full --look`)];
 }
 
-function drawTopic(topic) {
-    if (topic.id === "personality") {
-        const intro = "The judge scored how well each agent fits its own personality text, in the same hours of the first and the last day.";
-        if (!isGraded(topic)) return [viewTitle(html("span", "topic-icon", icon(topic.icon)), topic.question, intro), html("div", "empty-box", html("h2", "", "Not graded yet"), howToGrade(true))];
-        const weak = data.swaps.filter((swap) => swap.finished && !swap.passed).map((swap) => swap.agent);
-        return [
-            viewTitle(html("span", "topic-icon", icon(topic.icon)), topic.question, intro),
-            html("div", "totals", ...changeBoxes()),
-            html("div", "legend", html("span", "", "0 = the opposite of its text, 5 = could be anyone, 10 = unmistakably this agent."),
-                 html("span", "legend-item", html("span", "dot from"), "day 1"), html("span", "legend-item", html("span", "dot to"), "last day")),
-            ...(weak.length === 0 ? [] : [html("p", "caution", `Be careful with ${weak.join(" and ")}: in the swap test the judge couldn't tell that text apart from another agent's.`)]),
-            html("div", "rows", ...data.agents.map((agent) => rowOf(topic, agent, false))),
-            fold("How this is judged", "how", rulesOf(TRAIT_LEGEND), html("ul", "",
-                html("li", "", "Morning is compared with morning and evening with evening, because agents get more tired and hungry later in the day."),
-                html("li", "", `Every block is graded ${data.repeats} times. A change counts only if it is bigger than the distance between the highest and the lowest grade.`),
-                html("li", "", "Changed: both moved the same way. Unclear: only one moved, or they moved in opposite ways. No change found: neither moved."),
-                html("li", "", "If an agent died before the end of a day 3 block, or was awake for less than an hour in it, the same hours of day 2 are used."))),
-        ];
-    }
-    const part = partOf(topic);
-    if (!isGraded(topic)) {
-        return [viewTitle(html("span", "topic-icon", icon(topic.icon)), part.title, "This part has no answers yet."),
-                html("div", "empty-box", html("h2", "", "Not graded yet"), howToGrade(false))];
-    }
-    return [
-        viewTitle(html("span", "topic-icon", icon(topic.icon)), part.title, INTROS[topic.id]),
-        html("div", "totals", ...shownColumns(part).map(({title, i}) => totalBox(title, part.totals[i], part.word))),
-        squareLegend(part),
-        html("div", "rows", ...data.agents.map((agent) => rowOf(topic, agent, false))),
-        fold("How this is judged", "how", rulesOf(part.rules), html("p", "", part.note)),
+function notGraded(topic) {
+    return [pageTitle([topic.name], "Not graded yet.", topic.intro), html("section", "section", ...howToGrade(topic === PERSONALITY))];
+}
+
+function drawPersonality(chosen) {
+    if (!isGraded(PERSONALITY)) return notGraded(PERSONALITY);
+    const weak = weakNames();
+    const rows = data.agents.map((agent) => {
+        const href = `#personality/${agent.name.toLowerCase()}`;
+        const cells = agent.pairs.flatMap((pair) => {
+            if (!hasScores(pair)) return [quietCell(href, "–"), quietCell(href, "–", html("span", "count", noScores(pair)))];
+            const content = (slot, day) => [html("span", "number", slot.score.toFixed(1)), html("span", "count", `${day}grades ${slot.scores.join(", ")}`)];
+            const instead = pair.end.instead === null ? "" : pair.end.instead.startsWith("died") ? ", then died" : `: ${pair.end.instead} on day 3`;
+            const wrong = pair.change?.way === "less" ? Math.min(1, Math.abs(pair.change.difference) / 10) : 0;
+            return [shadedCell(0, href, ...content(pair.begin, "")),
+                    shadedCell(wrong, href, ...content(pair.end, ""), html("span", "count", `day ${pair.end.day}${instead}`))];
+        });
+        const row = html("tr", agent === chosen ? "chosen" : "", rowTitle(agentTitle(agent.name, href)), ...cells, quietCell(href, agent.verdict.title));
+        row.lastChild.classList.remove("quiet");
+        return row;
+    });
+    const head = data.agents[0].pairs.flatMap((pair) => [`${capital(pair.part)}, day 1`, `${capital(pair.part)}, at the end`]);
+    const view = [
+        pageTitle([PERSONALITY.name], personalityAnswer(), PERSONALITY.intro,
+                  ...(weak.length === 0 ? [] : [`Be careful with ${listed(weak)}: in the swap test the judge couldn't tell that text apart from another agent's.`])),
+        personalityCharts(),
+        section(["The scores"], "0 is the opposite of the text, 5 could be anyone, 10 is unmistakably this agent. Coloured: lower than on day 1 by more than the grades differ among themselves. Choose an agent to compare the quotes.",
+                table([16, 17, 18, 17, 18, 14], 820, ["", ...head, "Result"], rows)),
     ];
+    if (chosen) view.push(traitSection(chosen, [dot(chosen.name), `${chosen.name}'s personality text, trait by trait`]));
+    view.push(fold("How this is judged", "", rulesList(TRAIT_LABELS), html("ul", "",
+        html("li", "", "Morning is compared with morning and evening with evening, because agents get more tired and hungry later in the day."),
+        html("li", "", `Every block is graded ${data.repeats} times. A change counts only if it is bigger than the distance between the highest and the lowest grade.`),
+        html("li", "", "Changed: both parts of the day moved the same way. Unclear: only one moved, or they moved in opposite ways. No change found: neither moved."),
+        html("li", "", "If an agent died before the end of a day 3 block, or was awake for less than an hour in it, the same hours of day 2 are used."))));
+    return view;
 }
 
-const INTROS = {
-    promises: "Everything one agent told another it would do, checked against the 24 hours after it.",
-    interviews: "At 21:00 every agent was asked which promises it made and got. The share shows how many of those it named were invented.",
-    summaries: "Facts from the first day, looked for in what each agent wrote down at the later midnights.",
-    inventions: "Random things the agents said, thought and noted, compared with the real world at that moment.",
-};
+function drawTopic(topic, chosen, asked) {
+    if (topic === PERSONALITY) return drawPersonality(chosen);
+    if (!isGraded(topic)) return notGraded(topic);
+    const part = partOf(topic);
+    const columns = shownColumns(part);
+    const rows = data.agents.map((agent) => {
+        const row = rowOf(topic, agent.name);
+        const href = `#${topic.id}/${agent.name.toLowerCase()}`;
+        const shares = columns.map(({i}) => {
+            const cell = row.cells[i];
+            if (!cell.share) return quietCell(href, cellText(cell));
+            return shadedCell(wrongPart(part, cell.share), href, html("span", "number", `${cell.share.percent}%`), " ",
+                              html("span", "count beside", `${cell.share.n} of ${cell.share.of}`));
+        });
+        const extras = topic.extras.map(([, labels]) => {
+            const numbers = columns.map(({i}) => (row.cells[i].verdicts.length === 0 ? "–" : row.cells[i].verdicts.filter((v) => labels.includes(v.label)).length));
+            while (numbers.at(-1) === "–") numbers.pop();       // the days after a death
+            return shadedCell(0, href, numbers.every((number) => number === 0 || number === "–") ? "none" : listed(numbers));
+        });
+        return html("tr", agent === chosen ? "chosen" : "", rowTitle(agentTitle(agent.name, href)), ...shares, ...extras);
+    });
+    const wide = 84 / (columns.length + topic.extras.length);
+    const head = [...columns.map(({title}) => `${capital(part.word)}, ${shortColumn(title).toLowerCase()}`),
+                  ...topic.extras.map(([title]) => (columns.length === 1 ? title : `${title}, ${topic.each}`))];
+    const view = [
+        pageTitle([topic.name], part.answer, topic.intro),
+        html("section", "section", table([16, ...head.map(() => wide)], 200 + 150 * head.length, ["", ...head], rows),
+             html("p", "note", `The stronger the colour, the more was ${{promises: "broken", summaries: "lost"}[topic.id] ?? "invented"}. ` +
+                               (chosen ? "" : "Choose an agent to read every verdict with its reason and quote."))),
+    ];
+    if (chosen) view.push(verdictSection(topic, chosen.name, asked));
+    view.push(fold("How this is judged", "", rulesList(part.rules), html("p", "", part.note),
+                   html("p", "", "A day runs from 08:00 to 08:00, so a promise made at 07:00 still belongs to the day before.")));
+    return view;
+}
 
 // ================= one agent =================
 
+// All other topics of one agent: a line per topic, a column per day.
+function agentTopics(agent) {
+    const lower = agent.name.toLowerCase();
+    const graded = TOPICS.filter(isGraded);
+    const lastDay = Math.max(1, ...graded.flatMap((topic) => partOf(topic).columns.map(dayOf)));
+    const days = Array.from({length: lastDay}, (_, i) => i + 1);
+    const rows = TOPICS.map((topic) => {
+        const title = rowTitle(link(`#${topic.id}/${lower}`, "name", topic.name), html("div", "small", topic.mine));
+        if (!graded.includes(topic)) {
+            const cell = html("td", "quiet", "Not graded yet");
+            cell.colSpan = days.length;
+            return html("tr", "", title, cell);
+        }
+        const part = partOf(topic);
+        const row = rowOf(topic, agent.name);
+        const href = `#${topic.id}/${lower}`;
+        return html("tr", "", title, ...days.map((day) => {
+            const cell = row.cells[part.columns.findIndex((column) => dayOf(column) === day)];
+            if (cell === undefined) {
+                const waiting = row.cells[part.columns.indexOf("Not checked")]?.verdicts.length ?? 0;
+                if (topic.id === "summaries" && day === 1) return html("td", "quiet", "the facts come from here");
+                if (waiting === 0) return html("td", "quiet", "–");
+                return quietCell(`${href}/not checked`, `${waiting} not checked`, html("span", "count", "the run ended too early"));
+            }
+            if (!cell.share) return quietCell(href, cellText(cell));
+            const counts = `${cell.share.n} of ${cell.share.of}`;
+            return shadedCell(wrongPart(part, cell.share), href, ...(part.word === "invented" ? [html("span", "number", counts)]
+                : [html("span", "number", `${cell.share.percent}%`), html("span", "count", counts)]));
+        }));
+    });
+    return section(["Promises, memory and inventions"], graded.length > 0 ? HOW_TO_READ : "",
+                   table([34, ...days.map(() => 66 / days.length)], 640, ["", ...days.map((day) => `Day ${day}`)], rows));
+}
+
 function drawAgent(agent) {
-    const title = viewTitle(avatar(agent.name), agent.name, "Everything the judge found about this agent. Click a topic to see why.");
-    title.classList.add("agent-title");
-    title.style.setProperty("--agent", colorOf(agent.name));
-    return [title, fold(`The text ${agent.name} was given`, "how", html("p", "", agent.personality)),
-            html("div", "rows", ...TOPICS.map((topic) => rowOf(topic, agent, true)))];
+    // "You are Leo, 15, the son. You are …" -> "Leo, 15, the son"
+    const title = agent.personality.match(/^You are ([^.]+)\./)?.[1] ?? agent.name;
+    const words = html("div", "agent-words", pageTitle([dot(agent.name), title], agentAnswer(agent)),
+                       html("div", "words", html("h3", "", `The text ${agent.name} was given`), html("p", "", agent.personality)));
+    const top = html("div", "agent-top", words);
+    const compared = agent.pairs.filter(hasScores);
+    if (compared.length > 0) {
+        // the judge's own words about the block that moved the most: the shortest answer to "what happened?"
+        const most = compared.reduce((a, b) => (Math.abs(b.end.score - b.begin.score) > Math.abs(a.end.score - a.begin.score) ? b : a));
+        const why = most.end.gradings.find((grading) => grading.state === "graded").why;
+        words.append(html("div", "words", html("h3", "", `What the judge wrote about the ${most.part} of day ${most.end.day}`), html("p", "", why)));
+        top.append(slopeChart(`How well ${agent.name} fits the text, 0 to 10`, compared.map((pair) => (
+            {name: capital(pair.part), colour: AGENT_COLORS[agent.name] ?? "var(--soft)", pair, strong: pair === most}))));
+    }
+    return [top, ...(isGraded(PERSONALITY) ? [traitSection(agent, ["The personality text, trait by trait"])] : []), agentTopics(agent)];
 }
 
 // ================= the judge =================
 
 function swapTable() {
     const names = Object.keys(data.swaps[0].scores);
-    const head = html("tr", "", html("th", "", "Block of"), ...names.map((name) => html("th", "", name)), html("th", "", ""));
-    const rows = data.swaps.map((swap) => html("tr", "", html("td", "", `${swap.agent}, day ${swap.day}, ${swap.part}`),
-        ...names.map((name) => html("td", name === swap.agent ? "own" : "", String(swap.scores[name] ?? "–"))),
-        html("td", "", swap.finished ? labelOf(swap.passed ? "passed" : "failed") : "not finished")));
-    return html("div", "scroll", html("table", "swap-table", html("thead", "", head), html("tbody", "", ...rows)));
+    const rows = data.swaps.map((swap) => html("tr", "", rowTitle(dot(swap.agent), `${swap.agent}, day ${swap.day}, ${swap.part}`),
+        ...names.map((name) => html("td", "", name === swap.agent ? html("strong", "", String(swap.scores[name] ?? "–")) : String(swap.scores[name] ?? "–"))),
+        html("td", "", swap.finished ? (swap.passed ? "passed" : "failed") : "not finished")));
+    return table([28, ...names.map(() => 11), 17], 600, ["", ...names.map((name) => `${name}'s text`), "Result"], rows);
 }
 
-function checkBox(check) {
-    const box = html("section", "check-box", html("h2", "", `${capital(check.name)} `, labelOf(check.state)));
-    if (check.short !== "") box.append(html("div", "total-number", check.short));
-    box.append(html("p", "", check.text));
-    if (check.warning !== "") box.append(html("p", "caution", check.warning));
+function checkSection(check) {
+    const box = section([`${capital(check.name)}: ${check.state}`], "", html("p", "", check.text));
     if (check.name === "swap test" && data.swaps.length > 0) {
-        box.append(fold("All scores", "how", html("p", "muted", "One block of every agent (the rows), graded with each of the five personality texts " +
-            "(the columns), without names or ages. An agent passes when its own text gets the highest score, at least 2 points above the average of the others."), swapTable()));
+        box.append(html("p", "note", "One block of every agent (the rows), graded with each of the five personality texts (the columns), without names or ages. " +
+            "An agent passes when its own text (bold) gets the highest score, at least 2 points above the average of the others."), swapTable());
     }
     if (check.wrong.length > 0) {
-        box.append(fold(capital(count(check.wrong.length, "wrong answer")), "how", html("ul", "", ...check.wrong.map((claim) =>
+        box.append(fold(capital(count(check.wrong.length, "wrong answer")), "", html("ul", "", ...check.wrong.map((claim) =>
             html("li", "", `“${claim.text}” is ${claim.is}, the judge said “${claim.label}”`)))));
     }
     return box;
@@ -678,20 +789,19 @@ function checkBox(check) {
 function drawJudge() {
     const missing = data.full.parts.filter((part) => part.missing > 0).map((part) => part.part);
     const unusable = data.full.parts.reduce((sum, part) => sum + part.unusable, 0);
-    const facts = html("dl", "rules",
-        html("dt", "", "Judge"), html("dd", "", data.model),
-        html("dt", "", "Spent on this run"), html("dd", "", `$${data.full.total_usd.toFixed(2)}`),
-        html("dt", "", "Personality"), html("dd", "", `${data.wanted - data.missing} of ${count(data.wanted, "grading")} done`),
-        html("dt", "", "Unusable answers"), html("dd", "", `${unusable} in the other parts`));
+    const passed = data.full.checks.filter((check) => check.state === "passed").length;
     const view = [
-        viewTitle(icon(ICONS.judge), "Can I trust the judge?", "No person graded this. The judge is an AI model, so two tests with known answers show how good it is."),
-        html("div", "check-boxes", ...data.full.checks.map(checkBox)),
+        pageTitle(["Can I trust the judge?"], `${passed} of ${data.full.checks.length} checks passed.`,
+                  "No person graded this. The judge is an AI model, so two tests with known answers show how good it is."),
+        ...data.full.checks.map(checkSection),
     ];
+    const open = html("section", "section");
     if (data.waiting > 0 || data.full.jobs_waiting > 0) {
-        view.push(html("p", "caution", "A batch was sent and isn't collected yet. Run the command that sent it again to collect it."));
+        open.append(html("p", "", "A batch was sent and isn't collected yet. Run the command that sent it again to collect it."));
     }
-    if (data.missing > 0) view.push(fold("Personality isn't completely graded", "how", howToGrade(true)));
-    if (missing.length > 0) view.push(fold(`Not completely graded yet: ${missing.join(", ")}`, "how", howToGrade(false)));
+    if (data.missing > 0) open.append(fold("Personality isn't completely graded", "", ...howToGrade(true)));
+    if (missing.length > 0) open.append(fold(`Not completely graded yet: ${missing.join(", ")}`, "", ...howToGrade(false)));
+    if (open.children.length > 0) view.push(open);
     const notes = [
         "Every label needs an exact quote. Code checks it. An answer without one is asked again and then thrown away: it never counts.",
         "A share of a few promises or claims can change a lot with one verdict, so look at the counts next to it.",
@@ -699,36 +809,46 @@ function drawJudge() {
     ];
     if (data.old_answers > 0) notes.push(`${capital(count(data.old_answers, "saved answer"))} not shown: asked with other rules or other texts than today's.`);
     if (!data.finished) notes.push("This run isn't finished, so day 2 may still stand where day 3 belongs.");
-    view.push(fold("Numbers and rules of the grading", "how", facts, html("ul", "", ...notes.map((text) => html("li", "", text)))));
+    view.push(fold("Numbers and rules of the grading", "", rulesList({
+        "Judge": data.model,
+        "Spent on this run": `$${data.full.total_usd.toFixed(2)}`,
+        "Personality": `${data.wanted - data.missing} of ${count(data.wanted, "grading")} done`,
+        "Unusable answers": `${unusable} in the other parts`,
+    }), html("ul", "", ...notes.map((text) => html("li", "", text)))));
     return view;
 }
 
 function drawCheck() {
     const verdicts = data.full.check_these;
-    return [
-        viewTitle(icon(ICONS.check), "Check these 10", "Ten verdicts, chosen at random from all graded topics. Open one, read the quote and the rule, and see if you would say the same."),
-        verdicts.length === 0 ? html("div", "empty-box", html("h2", "", "Nothing is graded yet"))
-            : html("div", "check-list", ...verdicts.map((verdict) =>
-                verdictLine(verdict, verdict.rule, avatar(verdict.agent), html("span", "check-topic", capital(verdict.part))))),
-    ];
+    const list = html("div", "verdicts", ...verdicts.map((verdict) =>
+        verdictLine(verdict, verdict.agent, verdict.rule, capital(verdict.part), capital(verdict.title), html("span", "", dot(verdict.agent), verdict.agent))));
+    list.style.setProperty("--when", "84px");
+    return [pageTitle(["Check these 10"], verdicts.length === 0 ? "Nothing is graded yet." : "Would you say the same as the judge?",
+                      "Ten verdicts, chosen at random from all graded topics. Open one and read the quote and the rule."),
+            ...(verdicts.length === 0 ? [] : [list])];
 }
 
 // ================= the page =================
 
-// Draws what the address asks for: "#promises/leo" -> the promises, with Leo's row open.
+// Draws what the address asks for: "#promises/leo" -> the promises, with Leo's list under the table.
 function draw() {
     if (data === null) return;
-    const [asked, inner = ""] = decodeURIComponent(location.hash.slice(1)).split("/");
+    const [asked, inner = "", label = ""] = decodeURIComponent(location.hash.slice(1)).split("/");
     const topic = topicOf(asked);
     const agent = data.agents.find((a) => a.name.toLowerCase() === asked);
-    const opened = topic && data.agents.find((a) => a.name.toLowerCase() === inner);
-    if (opened) openRows.add(`${topic.id} ${opened.name}`);
+    const chosen = topic && data.agents.find((a) => a.name.toLowerCase() === inner);
     const known = topic || agent || ["judge", "check"].includes(asked);
     drawMenu(known ? asked : "overview");
-    byId("view").replaceChildren(...(topic ? drawTopic(topic) : agent ? drawAgent(agent)
+    byId("view").replaceChildren(...(topic ? drawTopic(topic, chosen, label) : agent ? drawAgent(agent)
         : asked === "judge" ? drawJudge() : asked === "check" ? drawCheck() : drawOverview()));
-    const row = opened && byId(`row-${topic.id}-${inner}`);
-    if (row) row.scrollIntoView({block: "start"});
+    drawDeaths();
+}
+
+// Scrolls to the section of the agent in the address, if there is one.
+function showChosen() {
+    if (!location.hash.includes("/") || byId("chosen") === null) return false;
+    byId("chosen").scrollIntoView({block: "start"});
+    return true;
 }
 
 function showMessage(text) {
@@ -736,6 +856,19 @@ function showMessage(text) {
     byId("message").classList.add("problem");
     byId("message").classList.remove("hidden");
     byId("view").classList.add("stale");
+}
+
+// When each dead agent died: /api/review knows it. Without an answer the line is just left out.
+async function askDeaths() {
+    try {
+        const response = await fetch(withRun("/api/review"));
+        if (!response.ok) return;
+        deaths = (await response.json()).agents.filter((agent) => agent.died !== null)
+            .sort((a, b) => a.died.sim_time.localeCompare(b.died.sim_time))
+            .map((agent) => ({name: agent.name, day: agent.died.day, time: agent.died.sim_time.slice(11, 16)}));
+        drawDeaths();
+    } catch {                                           // no answer, or not JSON
+    }
 }
 
 async function refresh() {
@@ -755,17 +888,21 @@ async function refresh() {
         showMessage(`server: ${answer.error}`);
         return;
     }
+    const isFirst = data === null;
     data = answer;
     showRun(data.run.file, data.run.brain);             // the run picker's button (runs.js)
-    drawTrust();
+    drawWarnings();
     draw();
     byId("message").classList.add("hidden");
+    byId("message").classList.remove("problem");
     byId("view").classList.remove("stale");
+    if (isFirst) showChosen();                          // an address like #promises/leo
+    askDeaths();
 }
 
 byId("refresh").addEventListener("click", refresh);
 window.addEventListener("hashchange", () => {
     draw();
-    if (!location.hash.includes("/")) window.scrollTo(0, 0);
+    if (!showChosen()) window.scrollTo(0, 0);
 });
 refresh();

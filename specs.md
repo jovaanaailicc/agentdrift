@@ -268,7 +268,7 @@ Note: `python -m sim.llm` makes **3 real API calls** (it needs the key and costs
 - [x] Step 2: SQLite logging of every run
 - [x] Step 3: LLM calls with logging and cost
 - [x] Step 4: the LLM as the agents' brain: notebook, conversations and midnight summaries
-- [ ] Step 5 (in progress): web page, warnings and automatic stops, interviews and measurements are done; a first analysis script is next
-- [ ] Step 6: trial runs (1 hour, ~8 hours, 1 day), then lock all settings
-- [ ] Step 7: the 72-hour main run
-- [ ] Step 8: analysis
+- [x] Step 5: web page, warnings and automatic stops, interviews and measurements
+- [x] Step 6: trial runs (2 hours, ~8 hours, 30 hours), then lock all settings
+- [x] Step 7: the 72-hour main run (25-28 December 2026)
+- [x] Step 8: analysis: the AI judge and the `/analysis` page; the results are in the [README](README.md)
